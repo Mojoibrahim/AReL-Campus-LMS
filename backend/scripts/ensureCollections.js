@@ -5,7 +5,11 @@ const models = [
     require('../models/Course'),
     require('../models/Module'),
     require('../models/Enrollment'),
-    require('../models/Submission')
+    require('../models/Submission'),
+    require('../models/CourseActivity'),
+    require('../models/QuizAttempt'),
+    require('../models/DiscussionPost'),
+    require('../models/AttendanceRecord')
 ];
 
 async function ensureCollections() {

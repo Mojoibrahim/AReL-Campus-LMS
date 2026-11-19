@@ -51,4 +51,4 @@ const moduleSchema = new mongoose.Schema({
 
 moduleSchema.index({ course: 1, orderIndex: 1 });
 
-module.exports = mongoose.model('Module', moduleSchema);
+module.exports = mongoose.model('Module', moduleSchema, 'Modules');

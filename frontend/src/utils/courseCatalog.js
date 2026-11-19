@@ -2,6 +2,83 @@ export const courseCatalogStorageKey = 'tusometec_course_catalog';
 export const studentEnrollmentsStorageKey = 'tusometec_student_enrollments';
 export const courseCatalogUpdatedEvent = 'tusometec:course-catalog-updated';
 
+const createLearningOutcomeId = () => `outcome-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+export function normalizeCourseHierarchy(course) {
+  if (!course || typeof course !== 'object' || Array.isArray(course)) return course;
+
+  const { modules: legacyModules = [], units: storedUnits = [], ...courseDetails } = course;
+  const availableLegacyModules = Array.isArray(legacyModules) ? [...legacyModules] : [];
+  const units = (Array.isArray(storedUnits) ? storedUnits : []).map((unit, unitIndex) => {
+    const unitDetails = unit && typeof unit === 'object' && !Array.isArray(unit) ? unit : {};
+    const { topics: legacyUnitTopics, ...unitContent } = unitDetails;
+    const unitTitle = typeof unitContent.title === 'string' && unitContent.title.trim()
+      ? unitContent.title
+      : `Unit ${unitIndex + 1}`;
+    const legacyUnitModules = Array.isArray(unitContent.modules)
+      ? unitContent.modules
+      : availableLegacyModules.filter((module) => module?.title === unitTitle);
+
+    if (!Array.isArray(unitContent.modules)) {
+      legacyUnitModules.forEach((module) => {
+        const moduleIndex = availableLegacyModules.indexOf(module);
+        if (moduleIndex !== -1) availableLegacyModules.splice(moduleIndex, 1);
+      });
+    }
+
+    const modules = legacyUnitModules.length
+      ? legacyUnitModules
+      : Array.isArray(unitContent.modules) ? unitContent.modules : [{ title: unitTitle, topics: legacyUnitTopics }];
+
+    return {
+      ...unitContent,
+      title: unitTitle,
+      specificLearningOutcomes: (Array.isArray(unitContent.specificLearningOutcomes)
+        ? unitContent.specificLearningOutcomes
+        : []).map((outcome) => (
+        typeof outcome === 'string'
+          ? { id: createLearningOutcomeId(), description: outcome }
+          : {
+            id: typeof outcome?.id === 'string' && outcome.id.trim() ? outcome.id : createLearningOutcomeId(),
+            description: typeof outcome?.description === 'string' ? outcome.description : '',
+          }
+      )),
+      suggestedLearningExperiences: Array.isArray(unitContent.suggestedLearningExperiences)
+        ? unitContent.suggestedLearningExperiences.filter((experience) => typeof experience === 'string')
+        : [],
+      keyInquiryQuestions: Array.isArray(unitContent.keyInquiryQuestions)
+        ? unitContent.keyInquiryQuestions.filter((question) => typeof question === 'string')
+        : [],
+      modules: modules.map((module, moduleIndex) => ({
+        ...module,
+        title: typeof module?.title === 'string' && module.title.trim()
+          ? module.title
+          : `Module ${moduleIndex + 1}`,
+        prerequisite: typeof module?.prerequisite === 'string' ? module.prerequisite : 'None',
+        topics: Array.isArray(module?.topics)
+          ? module.topics
+          : !Array.isArray(unitContent.modules) && legacyUnitModules.length ? (legacyUnitTopics || []) : [],
+      })),
+    };
+  });
+
+  if (availableLegacyModules.length) {
+    const normalizedModules = availableLegacyModules.map((module, moduleIndex) => ({
+      ...module,
+      title: typeof module?.title === 'string' && module.title.trim() ? module.title : `Module ${moduleIndex + 1}`,
+      prerequisite: typeof module?.prerequisite === 'string' ? module.prerequisite : 'None',
+      topics: Array.isArray(module?.topics) ? module.topics : [],
+    }));
+    if (units.length) {
+      units[0].modules.push(...normalizedModules);
+    } else {
+      units.push({ title: 'Existing content', modules: normalizedModules });
+    }
+  }
+
+  return { ...courseDetails, units };
+}
+
 export function readStoredArray(key, fallback = []) {
   try {
     const storedValue = localStorage.getItem(key);

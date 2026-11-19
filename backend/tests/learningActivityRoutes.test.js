@@ -1,0 +1,416 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const Module = require('node:module');
+const mongoose = require('mongoose');
+const express = require('express');
+
+const routeFilename = path.resolve(__dirname, '../routes/learningRoutes.js');
+const courseId = new mongoose.Types.ObjectId();
+const instructorId = new mongoose.Types.ObjectId();
+const studentId = new mongoose.Types.ObjectId();
+const activityId = new mongoose.Types.ObjectId();
+const assignmentActivityId = new mongoose.Types.ObjectId();
+const practicalActivityId = new mongoose.Types.ObjectId();
+const discussionActivityId = new mongoose.Types.ObjectId();
+const questionId = new mongoose.Types.ObjectId();
+const correctOptionId = new mongoose.Types.ObjectId();
+const wrongOptionId = new mongoose.Types.ObjectId();
+let isEnrolled = true;
+const savedAttempts = [];
+const savedSubmissions = [];
+const savedPosts = [];
+const savedCourseActivities = [];
+const queryFor = records => ({
+    populate() { return this; },
+    sort: async () => records,
+    select: async () => records
+});
+
+const course = {
+    _id: courseId,
+    instructor: instructorId,
+    units: [{
+        specificLearningOutcomes: [{
+            id: 'outcome-conversation-1',
+            description: 'Participate in a conversation'
+        }]
+    }]
+};
+const activity = {
+    _id: activityId,
+    clientId: 'quiz-client-id',
+    type: 'Quiz',
+    title: 'Published quiz',
+    instructions: 'Select the correct answer',
+    learningOutcomeIds: ['outcome-conversation-1'],
+    dueDate: null,
+    status: 'Published',
+    publishedAt: new Date(),
+    quizQuestions: [{
+        _id: questionId,
+        prompt: 'Which option is correct?',
+        options: [
+            { _id: correctOptionId, text: 'Correct', isCorrect: true },
+            { _id: wrongOptionId, text: 'Incorrect', isCorrect: false }
+        ]
+    }]
+};
+const assignmentActivity = {
+    _id: assignmentActivityId,
+    type: 'Assignment',
+    title: 'Written response',
+    status: 'Published',
+    rubricCriteria: [{
+        id: 'criterion-evidence',
+        label: 'Use of evidence',
+        description: 'Supports the response with evidence',
+        maxScore: 4
+    }]
+};
+const practicalActivity = {
+    _id: practicalActivityId,
+    type: 'Practical Task',
+    title: 'Practical demonstration',
+    status: 'Published'
+};
+const discussionActivity = {
+    _id: discussionActivityId,
+    type: 'Discussion',
+    title: 'Course question',
+    status: 'Published'
+};
+
+const fakeModels = {
+    '../models/Course': { findOne: async () => course },
+    '../models/Enrollment': { exists: async () => isEnrolled },
+    '../models/CourseActivity': {
+        find: () => queryFor([activity, ...savedCourseActivities]),
+        findOne: async filter => {
+            if (String(filter._id) === String(assignmentActivityId)) return assignmentActivity;
+            if (String(filter._id) === String(practicalActivityId)) return practicalActivity;
+            const requestedTypes = filter.type?.$in || [filter.type];
+            if (requestedTypes.includes('Assignment')) return assignmentActivity;
+            if (requestedTypes.includes('Practical Task')) return practicalActivity;
+            if (requestedTypes.includes('Discussion')) return discussionActivity;
+            return activity;
+        },
+        findOneAndUpdate: async (filter, update) => {
+            const saved = { ...filter, ...update.$set, _id: new mongoose.Types.ObjectId() };
+            savedCourseActivities.push(saved);
+            return saved;
+        }
+    },
+    '../models/Submission': {
+        find: () => queryFor([]),
+        findOne: async filter => savedSubmissions.find(submission => (
+            String(submission._id) === String(filter._id)
+            && String(submission.course) === String(filter.course)
+            && !submission.isPreview
+        )) || null,
+        findOneAndUpdate: (filter, update) => {
+            const submission = savedSubmissions.find(item => (
+                String(item._id) === String(filter._id)
+                && String(item.course) === String(filter.course)
+                && !item.isPreview
+            ));
+            if (!submission) return { populate: async () => null };
+            Object.assign(submission, update.$set);
+            return { populate: async () => submission };
+        },
+        create: async values => {
+            const submission = {
+                ...values,
+                _id: new mongoose.Types.ObjectId(),
+                submittedAt: new Date(),
+                populate: async function() {
+                    this.activity = String(this.activity) === String(practicalActivityId)
+                        ? { _id: practicalActivityId, title: practicalActivity.title, type: practicalActivity.type }
+                        : { _id: assignmentActivityId, title: assignmentActivity.title, type: 'Assignment', rubricCriteria: assignmentActivity.rubricCriteria };
+                    this.student = { _id: studentId, name: 'Test Student', email: 'student@example.test' };
+                    return this;
+                }
+            };
+            savedSubmissions.push(submission);
+            return submission;
+        }
+    },
+    '../models/QuizAttempt': {
+        find: () => queryFor([{
+            _id: new mongoose.Types.ObjectId(),
+            activity: {
+                _id: activityId,
+                title: activity.title,
+                learningOutcomeIds: activity.learningOutcomeIds
+            },
+            student: { _id: studentId, name: 'Test Student', email: 'student@example.test' },
+            answers: [{ questionId, optionId: correctOptionId }],
+            attemptNumber: 1,
+            score: 100,
+            submittedAt: new Date()
+        }]),
+        findOne: () => ({
+            sort() { return this; },
+            select: async () => null
+        }),
+        create: async values => {
+            const attempt = { ...values, _id: new mongoose.Types.ObjectId(), submittedAt: new Date() };
+            savedAttempts.push(attempt);
+            return attempt;
+        }
+    },
+    '../models/DiscussionPost': {
+        find: () => queryFor([]),
+        findOne: async filter => savedPosts.find(post => String(post._id) === String(filter._id) && post.status !== 'hidden') || null,
+        create: async values => {
+            const post = {
+                ...values,
+                _id: new mongoose.Types.ObjectId(),
+                createdAt: new Date(),
+                populate: async function() {
+                    this.activity = { _id: discussionActivityId, title: discussionActivity.title, type: 'Discussion' };
+                    this.author = { _id: studentId, name: 'Test Student', email: 'student@example.test', role: 'student' };
+                    return this;
+                }
+            };
+            savedPosts.push(post);
+            return post;
+        }
+    },
+    '../models/AttendanceRecord': {},
+    '../models/User': {},
+    '../middlewares/authMiddleware': {
+        protect: (req, res, next) => {
+            req.user = {
+                _id: studentId,
+                role: req.headers['x-test-role'] || 'student'
+            };
+            next();
+        },
+        authorize: (...roles) => (req, res, next) => (
+            roles.includes(req.user.role)
+                ? next()
+                : res.status(403).json({ message: 'Forbidden' })
+        )
+    }
+};
+
+const originalLoad = Module._load;
+Module._load = function(request, parent, isMain) {
+    if (parent?.filename === routeFilename && Object.prototype.hasOwnProperty.call(fakeModels, request)) {
+        return fakeModels[request];
+    }
+    return originalLoad.call(this, request, parent, isMain);
+};
+const learningRoutes = require('../routes/learningRoutes');
+Module._load = originalLoad;
+
+test('student activity routes hide quiz keys, grade attempts server-side, and require enrollment', async (t) => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const baseUrl = `http://127.0.0.1:${server.address().port}/api/learning`;
+    const activitiesResponse = await fetch(`${baseUrl}/courses/catalog-1/activities`);
+    assert.equal(activitiesResponse.status, 200);
+    const { activities } = await activitiesResponse.json();
+    assert.equal(activities[0].quizQuestions[0].options[0].isCorrect, undefined);
+    assert.deepEqual(activities[0].learningOutcomeIds, ['outcome-conversation-1']);
+
+    const attemptResponse = await fetch(`${baseUrl}/courses/catalog-1/activities/${activityId}/quiz-attempts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            answers: [{ questionId: String(questionId), optionId: String(correctOptionId) }],
+            score: 0
+        })
+    });
+    assert.equal(attemptResponse.status, 201);
+    const { attempt } = await attemptResponse.json();
+    assert.equal(attempt.score, 100);
+    assert.equal(savedAttempts[0].student.toString(), String(studentId));
+    assert.equal(savedAttempts[0].score, 100);
+
+    isEnrolled = false;
+    const deniedResponse = await fetch(`${baseUrl}/courses/catalog-1/activities/${activityId}/quiz-attempts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            answers: [{ questionId: String(questionId), optionId: String(correctOptionId) }]
+        })
+    });
+    assert.equal(deniedResponse.status, 403);
+    assert.equal(savedAttempts.length, 1);
+});
+
+test('instructors can link activities to course outcomes and unknown links are rejected', async (t) => {
+    savedCourseActivities.length = 0;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/learning/courses/catalog-1/activities`;
+    const payload = {
+        activities: [{
+            id: 'assignment-with-outcome',
+            type: 'Assignment',
+            title: 'Conversation practice',
+            instructions: 'Submit a short role-play',
+            status: 'Draft',
+            learningOutcomeIds: ['outcome-conversation-1'],
+            rubricCriteria: [{
+                id: 'criterion-evidence',
+                label: 'Use of evidence',
+                description: 'Uses evidence in the response',
+                maxScore: 4
+            }]
+        }]
+    };
+    const invalidResponse = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify({
+            activities: [{ ...payload.activities[0], learningOutcomeIds: ['unknown-outcome'] }]
+        })
+    });
+    assert.equal(invalidResponse.status, 400);
+    assert.equal(savedCourseActivities.length, 0);
+
+    const invalidRubricResponse = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify({
+            activities: [{
+                ...payload.activities[0],
+                rubricCriteria: [{ ...payload.activities[0].rubricCriteria[0], maxScore: 11 }]
+            }]
+        })
+    });
+    assert.equal(invalidRubricResponse.status, 400);
+    assert.equal(savedCourseActivities.length, 0);
+
+    const response = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify(payload)
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(savedCourseActivities[0].learningOutcomeIds, ['outcome-conversation-1']);
+    assert.deepEqual(savedCourseActivities[0].rubricCriteria, payload.activities[0].rubricCriteria);
+    const { activities } = await response.json();
+    assert.deepEqual(activities.find(item => item.id === payload.activities[0].id).rubricCriteria, payload.activities[0].rubricCriteria);
+});
+
+test('students can persist assignment responses and discussion questions and replies', async (t) => {
+    isEnrolled = true;
+    savedSubmissions.length = 0;
+    savedPosts.length = 0;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const baseUrl = `http://127.0.0.1:${server.address().port}/api/learning/courses/catalog-1/activities`;
+    const submissionResponse = await fetch(`${baseUrl}/${assignmentActivityId}/submissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responseText: 'My saved assignment response' })
+    });
+    assert.equal(submissionResponse.status, 201);
+    assert.equal(savedSubmissions[0].student._id.toString(), String(studentId));
+    assert.equal(savedSubmissions[0].responseText, 'My saved assignment response');
+    assert.equal(savedSubmissions[0].rubricCriteria[0].id, 'criterion-evidence');
+
+    const questionResponse = await fetch(`${baseUrl}/${discussionActivityId}/discussions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'How should I approach this topic?' })
+    });
+    assert.equal(questionResponse.status, 201);
+    const { discussionPost: question } = await questionResponse.json();
+    assert.equal(question.parentPostId, null);
+    assert.equal(savedPosts[0].author._id.toString(), String(studentId));
+
+    const replyResponse = await fetch(`${baseUrl}/${discussionActivityId}/discussions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Here is a helpful answer.', parentPostId: question.id })
+    });
+    assert.equal(replyResponse.status, 201);
+    const { discussionPost: reply } = await replyResponse.json();
+    assert.equal(reply.parentPostId, question.id);
+    assert.equal(savedPosts.length, 2);
+
+    const practicalResponse = await fetch(`${baseUrl}/${practicalActivityId}/submissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responseText: 'I built and tested the model.' })
+    });
+    assert.equal(practicalResponse.status, 201);
+    assert.equal(savedSubmissions[1].activity._id.toString(), String(practicalActivityId));
+
+    const gradingEndpoint = `${baseUrl.replace('/activities', '')}/submissions/${savedSubmissions[0]._id}`;
+    const gradeResponse = await fetch(gradingEndpoint, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify({
+            grade: 75,
+            feedback: 'You supported your response with useful evidence.',
+            rubricScores: [{ criterionId: 'criterion-evidence', score: 3 }]
+        })
+    });
+    assert.equal(gradeResponse.status, 200);
+    const { submission: gradedSubmission } = await gradeResponse.json();
+    assert.equal(gradedSubmission.grade, 75);
+    assert.deepEqual(gradedSubmission.rubricScores, [{ criterionId: 'criterion-evidence', score: 3 }]);
+
+    const invalidGradeResponse = await fetch(gradingEndpoint, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify({
+            grade: 75,
+            rubricScores: [{ criterionId: 'criterion-evidence', score: 5 }]
+        })
+    });
+    assert.equal(invalidGradeResponse.status, 400);
+
+    isEnrolled = false;
+    const deniedResponse = await fetch(`${baseUrl}/${discussionActivityId}/discussions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'This should not be saved.' })
+    });
+    assert.equal(deniedResponse.status, 403);
+    assert.equal(savedPosts.length, 2);
+});
+
+test('student portfolio responses include quiz learning outcome links', async (t) => {
+    isEnrolled = true;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/learning/courses/catalog-1/activity-responses`);
+    assert.equal(response.status, 200);
+    const { quizAttempts } = await response.json();
+    assert.deepEqual(quizAttempts[0].learningOutcomeIds, ['outcome-conversation-1']);
+});

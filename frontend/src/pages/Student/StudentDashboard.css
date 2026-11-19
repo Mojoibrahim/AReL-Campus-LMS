@@ -1238,6 +1238,72 @@
   font-size: 10px;
 }
 
+.portfolio-course {
+  margin-bottom: 16px;
+  padding: 18px;
+}
+
+.portfolio-course-heading {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f0f1f5;
+}
+
+.portfolio-course-heading h2 {
+  margin: 0;
+  color: #333d54;
+  font-size: 14px;
+}
+
+.portfolio-course-heading p,
+.portfolio-record-info p {
+  margin: 5px 0 0;
+  color: #7e879a;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.portfolio-record {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #f0f1f5;
+}
+
+.portfolio-record:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.portfolio-record > .stat-icon {
+  flex: none;
+}
+
+.portfolio-record-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.portfolio-record-info h3 {
+  margin: 1px 0 0;
+  color: #333d54;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.portfolio-record-info .portfolio-evidence {
+  overflow-wrap: anywhere;
+  color: #4f5b72;
+}
+
+.portfolio-record-info .portfolio-feedback {
+  color: #3e765e;
+}
+
+.portfolio-file-link {
+  margin-top: 6px;
+}
+
 .enrolled-course-card .course-cover {
   width: 54px;
   height: 54px;
@@ -1407,6 +1473,137 @@
   padding: 18px;
 }
 
+.student-activity-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #f0f1f5;
+}
+
+.student-activity-card:last-child {
+  border-bottom: 0;
+}
+
+.student-activity-card .section-list-info h2 {
+  white-space: normal;
+}
+
+.student-activity-card .section-list-info > p + p {
+  display: block;
+  margin-top: 6px;
+  color: #69748a;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.student-activity-rubric {
+  margin-top: 9px;
+  padding: 9px;
+  border-radius: 8px;
+  color: #59647b;
+  background: #f7f6ff;
+  font-size: 9px;
+}
+
+.student-activity-rubric ul {
+  display: grid;
+  gap: 4px;
+  margin: 5px 0 0;
+  padding-left: 16px;
+}
+
+.student-activity-form {
+  display: grid;
+  gap: 10px;
+}
+
+.student-activity-form > label {
+  display: grid;
+  gap: 6px;
+  color: #59647b;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.student-activity-form textarea {
+  width: 100%;
+  min-height: 70px;
+  padding: 9px;
+  border: 1px solid #e3e6ee;
+  border-radius: 8px;
+  color: #35405a;
+  background: #fff;
+  font: inherit;
+  font-size: 10px;
+  resize: vertical;
+}
+
+.student-activity-form input[type="file"] {
+  max-width: 100%;
+  color: #737d91;
+  font-size: 9px;
+}
+
+.student-activity-form .quiz-question {
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #eff0f5;
+  border-radius: 8px;
+}
+
+.student-activity-form .quiz-question legend {
+  padding: 0 4px;
+}
+
+.student-activity-form > .action-button {
+  justify-self: start;
+}
+
+.student-activity-records,
+.student-discussion-threads {
+  display: grid;
+  gap: 9px;
+}
+
+.student-activity-records > article,
+.student-discussion-threads > article {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid #eceef4;
+  border-radius: 8px;
+  color: #59647b;
+  font-size: 10px;
+}
+
+.student-activity-records small,
+.student-discussion-threads small {
+  display: block;
+  color: #929aab;
+  font-size: 9px;
+}
+
+.student-activity-records p,
+.student-discussion-threads p {
+  margin: 3px 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.student-activity-record {
+  margin: 0;
+  color: #59647b;
+  font-size: 10px;
+}
+
+.student-discussion-reply {
+  margin-left: 12px;
+  padding: 8px;
+  border-left: 2px solid #ddd7fb;
+  background: #faf9ff;
+}
+
 .student-course-notice {
   display: flex;
   min-height: 210px;
@@ -1460,6 +1657,57 @@
   color: #8878d2;
   font-size: 9px;
   font-weight: 700;
+  text-transform: uppercase;
+}
+
+.student-outline-curriculum {
+  margin: 0 0 7px;
+  color: #7d879a;
+  font-size: 8px;
+  line-height: 1.4;
+}
+
+.student-outline-outcomes,
+.student-outline-inquiry {
+  margin: 7px 0;
+  color: #59647b;
+  font-size: 8px;
+  line-height: 1.45;
+}
+
+.student-outline-outcomes strong,
+.student-outline-inquiry strong {
+  color: #6654c5;
+}
+
+.student-outline-outcomes ul,
+.student-outline-inquiry ul {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0 0;
+  padding-left: 14px;
+  list-style: disc;
+}
+
+.student-outline-module {
+  margin: 8px 0 0 8px;
+  padding-left: 9px;
+  border-left: 2px solid #eeebff;
+}
+
+.student-outline-module h4 {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 4px;
+  color: #59647b;
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.student-outline-module h4 span {
+  color: #929aab;
+  font-size: 8px;
+  font-weight: 600;
   text-transform: uppercase;
 }
 

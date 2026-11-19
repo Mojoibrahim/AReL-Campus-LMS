@@ -11,6 +11,7 @@ require('dotenv').config();
 // Import your M-Pesa routes
 const mpesaRoutes = require('./routes/mpesaRoutes'); 
 const authRoutes = require('./routes/authRoutes');
+const learningRoutes = require('./routes/learningRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -118,6 +119,7 @@ const openrouter = new OpenAI({
 // Register the M-Pesa API routes
 app.use('/api/mpesa', mpesaRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/learning', learningRoutes);
 
 app.get('/auth/google', (req, res, next) => {
     if (!googleClientId || !googleClientSecret) {

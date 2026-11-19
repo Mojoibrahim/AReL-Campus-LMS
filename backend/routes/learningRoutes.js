@@ -1,0 +1,1146 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const fs = require('fs');
+const path = require('path');
+const { randomUUID } = require('crypto');
+const multer = require('multer');
+const Course = require('../models/Course');
+const Enrollment = require('../models/Enrollment');
+const CourseActivity = require('../models/CourseActivity');
+const Submission = require('../models/Submission');
+const QuizAttempt = require('../models/QuizAttempt');
+const DiscussionPost = require('../models/DiscussionPost');
+const AttendanceRecord = require('../models/AttendanceRecord');
+const User = require('../models/User');
+const { protect, authorize } = require('../middlewares/authMiddleware');
+
+const router = express.Router();
+router.use(protect);
+
+const asObjectId = value => String(value);
+const makeSlug = value => value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'course';
+
+const serializeCourse = (course, learnerCounts, useCatalogId = false) => ({
+    id: useCatalogId ? (course.catalogId || asObjectId(course._id)) : (course.sourceId || course.catalogId || asObjectId(course._id)),
+    catalogId: course.catalogId || asObjectId(course._id),
+    serverId: asObjectId(course._id),
+    title: course.title,
+    description: course.description,
+    category: course.category,
+    grade: course.grade ?? null,
+    learningArea: course.learningArea || '',
+    price: course.price,
+    thumbnail: course.thumbnail,
+    status: !course.catalogId && course.isPublished ? 'published' : (course.status || (course.isPublished ? 'published' : 'draft')),
+    visibility: course.visibility || (!course.catalogId && course.isPublished ? 'Public' : 'Private'),
+    color: course.color || 'violet',
+    initials: course.initials || course.title.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase(),
+    learners: learnerCounts.get(asObjectId(course._id)) || 0,
+    completion: course.completion || 0,
+    lessons: course.lessons || 0,
+    units: course.units || []
+});
+
+const getLearnerCounts = async courses => {
+    if (!courses.length) return new Map();
+    const counts = await Enrollment.aggregate([
+        { $match: { course: { $in: courses.map(course => course._id) } } },
+        { $group: { _id: '$course', count: { $sum: 1 } } }
+    ]);
+    return new Map(counts.map(item => [asObjectId(item._id), item.count]));
+};
+
+const findCourseByCatalogId = async catalogId => {
+    const identifiers = [{ catalogId }];
+    if (mongoose.isValidObjectId(catalogId)) identifiers.push({ _id: catalogId });
+    return Course.findOne({ $or: identifiers });
+};
+
+const findOwnedCourse = async (catalogId, user) => {
+    const filter = {
+        $or: [{ catalogId }]
+    };
+    if (mongoose.isValidObjectId(catalogId)) filter.$or.push({ _id: catalogId });
+    if (user.role !== 'admin') filter.instructor = user._id;
+    return Course.findOne(filter);
+};
+
+const parseDateOnly = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
+};
+
+const parseQuizQuestions = questions => {
+    if (!Array.isArray(questions) || questions.length > 100) {
+        return { error: 'Quiz questions must be an array of up to 100 questions' };
+    }
+
+    const parsedQuestions = [];
+    for (const question of questions) {
+        if (
+            !question
+            || typeof question.prompt !== 'string'
+            || !question.prompt.trim()
+            || question.prompt.trim().length > 2000
+            || !Array.isArray(question.options)
+            || question.options.length < 2
+            || question.options.length > 10
+        ) {
+            return { error: 'Each quiz question requires a prompt and between 2 and 10 options' };
+        }
+
+        const options = [];
+        for (const option of question.options) {
+            if (
+                !option
+                || typeof option.text !== 'string'
+                || !option.text.trim()
+                || option.text.trim().length > 300
+                || typeof option.isCorrect !== 'boolean'
+            ) {
+                return { error: 'Each quiz option requires text and a correct-answer selection' };
+            }
+            options.push({
+                ...(mongoose.isValidObjectId(option.id) ? { _id: option.id } : {}),
+                text: option.text.trim(),
+                isCorrect: option.isCorrect
+            });
+        }
+
+        if (options.filter(option => option.isCorrect).length !== 1) {
+            return { error: 'Each quiz question must have exactly one correct option' };
+        }
+        parsedQuestions.push({
+            ...(mongoose.isValidObjectId(question.id) ? { _id: question.id } : {}),
+            prompt: question.prompt.trim(),
+            options
+        });
+    }
+    return { questions: parsedQuestions };
+};
+
+const serializeQuizQuestions = (questions, includeAnswers) => questions.map(question => ({
+    id: asObjectId(question._id),
+    prompt: question.prompt,
+    options: question.options.map(option => ({
+        id: asObjectId(option._id),
+        text: option.text,
+        ...(includeAnswers ? { isCorrect: option.isCorrect } : {})
+    }))
+}));
+
+const parseRubricCriteria = criteria => {
+    if (!Array.isArray(criteria) || criteria.length > 20) {
+        return { error: 'Rubrics must contain an array of up to 20 criteria' };
+    }
+
+    const ids = new Set();
+    const parsedCriteria = [];
+    for (const criterion of criteria) {
+        if (
+            !criterion
+            || typeof criterion.id !== 'string'
+            || !criterion.id.trim()
+            || criterion.id.trim().length > 100
+            || ids.has(criterion.id.trim())
+            || typeof criterion.label !== 'string'
+            || !criterion.label.trim()
+            || criterion.label.trim().length > 120
+            || (criterion.description !== undefined && (
+                typeof criterion.description !== 'string' || criterion.description.length > 1000
+            ))
+            || !Number.isInteger(criterion.maxScore)
+            || criterion.maxScore < 1
+            || criterion.maxScore > 10
+        ) {
+            return { error: 'Each rubric criterion requires a unique id, label, and maximum score from 1 to 10' };
+        }
+
+        ids.add(criterion.id.trim());
+        parsedCriteria.push({
+            id: criterion.id.trim(),
+            label: criterion.label.trim(),
+            description: typeof criterion.description === 'string' ? criterion.description.trim() : '',
+            maxScore: criterion.maxScore
+        });
+    }
+    return { criteria: parsedCriteria };
+};
+
+const serializeRubricCriteria = criteria => (criteria || []).map(criterion => ({
+    id: criterion.id,
+    label: criterion.label,
+    description: criterion.description || '',
+    maxScore: criterion.maxScore
+}));
+
+const submissionUploadDirectory = path.join(__dirname, '..', 'uploads', 'submissions');
+fs.mkdirSync(submissionUploadDirectory, { recursive: true });
+
+const allowedSubmissionTypes = new Map([
+    ['.pdf', new Set(['application/pdf'])],
+    ['.doc', new Set(['application/msword'])],
+    ['.docx', new Set(['application/vnd.openxmlformats-officedocument.wordprocessingml.document'])],
+    ['.ppt', new Set(['application/vnd.ms-powerpoint'])],
+    ['.pptx', new Set(['application/vnd.openxmlformats-officedocument.presentationml.presentation'])],
+    ['.txt', new Set(['text/plain'])],
+    ['.zip', new Set(['application/zip', 'application/x-zip-compressed'])],
+    ['.jpg', new Set(['image/jpeg'])],
+    ['.jpeg', new Set(['image/jpeg'])],
+    ['.png', new Set(['image/png'])],
+    ['.webp', new Set(['image/webp'])],
+]);
+
+const submissionUpload = multer({
+    storage: multer.diskStorage({
+        destination: submissionUploadDirectory,
+        filename: (req, file, callback) => {
+            callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
+        }
+    }),
+    limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, callback) => {
+        const extension = path.extname(file.originalname).toLowerCase();
+        if (!allowedSubmissionTypes.get(extension)?.has(file.mimetype)) {
+            return callback(new Error('Upload a PDF, DOC/DOCX, PPT/PPTX, TXT, ZIP, or JPG/PNG/WebP image file'));
+        }
+        return callback(null, true);
+    }
+});
+
+const handleSubmissionUpload = (req, res, next) => {
+    submissionUpload.single('file')(req, res, error => {
+        if (!error) return next();
+        if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ message: 'Submission files must be 15 MB or smaller' });
+        }
+        console.error('Rejected assignment upload:', error);
+        return res.status(400).json({ message: error.message || 'Assignment file could not be uploaded' });
+    });
+};
+
+const serializePerson = person => person && person._id
+    ? { id: asObjectId(person._id), name: person.name || 'Learner', email: person.email || '' }
+    : null;
+
+const serializeSubmission = submission => {
+    const activity = submission.activity && submission.activity._id ? submission.activity : null;
+    return {
+        id: asObjectId(submission._id),
+        activityId: activity ? asObjectId(activity._id) : submission.activity ? asObjectId(submission.activity) : '',
+        activityTitle: activity?.title || submission.assignmentTitle || 'Assignment',
+        type: activity?.type || 'Assignment',
+        student: serializePerson(submission.student),
+        responseText: submission.responseText || '',
+        file: submission.file ? {
+            originalName: submission.file.originalName,
+            mimeType: submission.file.mimeType,
+            size: submission.file.size,
+            downloadUrl: `/api/learning/submissions/${asObjectId(submission._id)}/file`
+        } : null,
+        rubricCriteria: serializeRubricCriteria(submission.rubricCriteria),
+        rubricScores: (submission.rubricScores || []).map(score => ({
+            criterionId: score.criterionId,
+            score: score.score
+        })),
+        grade: submission.grade,
+        feedback: submission.feedback || '',
+        status: submission.status,
+        submittedAt: submission.submittedAt
+    };
+};
+
+const serializeQuizAttempt = attempt => {
+    const activity = attempt.activity && attempt.activity._id ? attempt.activity : null;
+    return {
+        id: asObjectId(attempt._id),
+        activityId: activity ? asObjectId(activity._id) : asObjectId(attempt.activity),
+        activityTitle: activity?.title || 'Quiz',
+        student: serializePerson(attempt.student),
+        answers: attempt.answers.map(answer => ({
+            questionId: asObjectId(answer.questionId),
+            optionId: asObjectId(answer.optionId)
+        })),
+        attemptNumber: attempt.attemptNumber,
+        score: attempt.score,
+        learningOutcomeIds: activity?.learningOutcomeIds || [],
+        submittedAt: attempt.submittedAt
+    };
+};
+
+const serializeDiscussionPost = post => {
+    const activity = post.activity && post.activity._id ? post.activity : null;
+    const author = serializePerson(post.author);
+    return {
+        id: asObjectId(post._id),
+        activityId: activity ? asObjectId(activity._id) : asObjectId(post.activity),
+        activityTitle: activity?.title || 'Discussion',
+        author,
+        authorRole: post.author?.role || '',
+        parentPostId: post.parentPost ? asObjectId(post.parentPost._id || post.parentPost) : null,
+        message: post.message,
+        status: post.status,
+        createdAt: post.createdAt
+    };
+};
+
+const loadPublishedActivityForStudent = type => async (req, res, next) => {
+    try {
+        const course = await findCourseByCatalogId(req.params.catalogId);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const enrollment = await Enrollment.exists({ course: course._id, student: req.user._id });
+        if (!enrollment) return res.status(403).json({ message: 'Enroll in this course to participate in its activities' });
+        if (!mongoose.isValidObjectId(req.params.activityId)) {
+            return res.status(404).json({ message: 'Activity not found' });
+        }
+        const activityTypes = Array.isArray(type) ? type : [type];
+        const activity = await CourseActivity.findOne({
+            _id: req.params.activityId,
+            course: course._id,
+            type: activityTypes.length === 1 ? activityTypes[0] : { $in: activityTypes },
+            status: 'Published'
+        });
+        if (!activity) return res.status(404).json({ message: 'Published activity not found' });
+        req.activityCourse = course;
+        req.courseActivity = activity;
+        return next();
+    } catch (error) {
+        console.error('Failed to validate student course activity:', error);
+        return res.status(500).json({ message: 'Could not validate this course activity' });
+    }
+};
+
+router.get('/courses/mine', authorize('instructor', 'admin'), async (req, res) => {
+    try {
+        const filter = req.user.role === 'admin' ? {} : { instructor: req.user._id };
+        const courses = await Course.find(filter).sort({ createdAt: 1 });
+        const learnerCounts = await getLearnerCounts(courses);
+        return res.status(200).json({ courses: courses.map(course => serializeCourse(course, learnerCounts)) });
+    } catch (error) {
+        console.error('Failed to fetch instructor courses:', error);
+        return res.status(500).json({ message: 'Failed to fetch instructor courses' });
+    }
+});
+
+router.put('/courses/catalog', authorize('instructor', 'admin'), async (req, res) => {
+    const inputs = req.body?.courses;
+    if (!Array.isArray(inputs) || inputs.length > 100) {
+        return res.status(400).json({ message: 'Provide up to 100 courses to synchronize' });
+    }
+
+    for (const course of inputs) {
+        if (
+            !course
+            || typeof course.id !== 'string'
+            || !course.id.trim()
+            || typeof course.title !== 'string'
+            || !course.title.trim()
+            || course.title.trim().length > 100
+            || typeof course.category !== 'string'
+            || !course.category.trim()
+            || course.category.trim().length > 100
+        ) {
+            return res.status(400).json({ message: 'Each course requires an id, title, and category' });
+        }
+        if (!['draft', 'published', 'archived'].includes(course.status)) {
+            return res.status(400).json({ message: `Invalid status for course '${course.title}'` });
+        }
+        if (!['Public', 'Private'].includes(course.visibility)) {
+            return res.status(400).json({ message: `Invalid visibility for course '${course.title}'` });
+        }
+        if (
+            course.grade !== undefined
+            && course.grade !== null
+            && course.grade !== ''
+            && (
+                !['number', 'string'].includes(typeof course.grade)
+                || !Number.isInteger(Number(course.grade))
+                || Number(course.grade) < 1
+                || Number(course.grade) > 9
+            )
+        ) {
+            return res.status(400).json({ message: `Grade for course '${course.title}' must be a whole number from 1 to 9` });
+        }
+        if (
+            Object.prototype.hasOwnProperty.call(course, 'learningArea')
+            && (typeof course.learningArea !== 'string' || course.learningArea.trim().length > 120)
+        ) {
+            return res.status(400).json({ message: `Learning area for course '${course.title}' must be 120 characters or fewer` });
+        }
+    }
+
+    try {
+        for (const input of inputs) {
+            const sourceId = input.id.trim();
+            const title = input.title.trim();
+            const catalogId = `${req.user._id}:${sourceId}`;
+            const safeSourceId = makeSlug(sourceId);
+            const slug = `${makeSlug(title)}-${req.user._id}-${safeSourceId}`;
+            const status = input.status;
+            const visibility = input.visibility;
+            const update = {
+                catalogId,
+                sourceId,
+                title,
+                slug,
+                description: typeof input.description === 'string' && input.description.trim()
+                    ? input.description.trim()
+                    : `${title} course`,
+                instructor: req.user._id,
+                category: input.category.trim(),
+                ...(Object.prototype.hasOwnProperty.call(input, 'grade')
+                    ? { grade: input.grade === '' || input.grade === null ? null : Number(input.grade) }
+                    : {}),
+                ...(Object.prototype.hasOwnProperty.call(input, 'learningArea')
+                    ? { learningArea: typeof input.learningArea === 'string' ? input.learningArea.trim() : '' }
+                    : {}),
+                price: Number.isFinite(Number(input.price)) ? Math.max(0, Number(input.price)) : 0,
+                thumbnail: typeof input.thumbnail === 'string' ? input.thumbnail.trim() : '',
+                isPublished: status === 'published' && visibility === 'Public',
+                status,
+                visibility,
+                color: typeof input.color === 'string' ? input.color : 'violet',
+                initials: typeof input.initials === 'string' ? input.initials : '',
+                completion: Number.isFinite(Number(input.completion)) ? Math.min(100, Math.max(0, Number(input.completion))) : 0,
+                lessons: Number.isFinite(Number(input.lessons)) ? Math.max(0, Number(input.lessons)) : 0,
+                units: Array.isArray(input.units) ? input.units : []
+            };
+            const courseFilter = {
+                instructor: req.user._id,
+                $or: [{ catalogId }]
+            };
+            if (mongoose.isValidObjectId(sourceId)) courseFilter.$or.push({ _id: sourceId });
+            if (mongoose.isValidObjectId(input.serverId)) courseFilter.$or.push({ _id: input.serverId });
+            await Course.findOneAndUpdate(
+                courseFilter,
+                { $set: update },
+                { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+            );
+        }
+
+        const catalogIds = inputs.map(input => `${req.user._id}:${input.id.trim()}`);
+        const courses = await Course.find({ catalogId: { $in: catalogIds }, instructor: req.user._id });
+        const learnerCounts = await getLearnerCounts(courses);
+        return res.status(200).json({ courses: courses.map(course => serializeCourse(course, learnerCounts)) });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ message: 'A course with this title or catalog id already exists' });
+        }
+        console.error('Failed to synchronize instructor courses:', error);
+        return res.status(500).json({ message: 'Failed to synchronize instructor courses' });
+    }
+});
+
+router.get('/courses/public', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    try {
+        const courses = await Course.find({
+            isPublished: true,
+            $or: [{ visibility: 'Public' }, { visibility: { $exists: false } }]
+        }).sort({ title: 1 });
+        const learnerCounts = await getLearnerCounts(courses);
+        return res.status(200).json({ courses: courses.map(course => serializeCourse(course, learnerCounts, true)) });
+    } catch (error) {
+        console.error('Failed to fetch published courses:', error);
+        return res.status(500).json({ message: 'Failed to fetch published courses' });
+    }
+});
+
+router.get('/enrollments', authorize('student'), async (req, res) => {
+    try {
+        const enrollments = await Enrollment.find({ student: req.user._id })
+            .populate('course')
+            .sort({ enrolledAt: -1 });
+        const validEnrollments = enrollments.filter(enrollment => enrollment.course);
+        const learnerCounts = await getLearnerCounts(validEnrollments.map(enrollment => enrollment.course));
+        return res.status(200).json({
+            enrollments: validEnrollments.map(enrollment => ({
+                course: serializeCourse(enrollment.course, learnerCounts, true),
+                progress: enrollment.progress,
+                enrolledAt: enrollment.enrolledAt
+            }))
+        });
+    } catch (error) {
+        console.error('Failed to fetch student enrollments:', error);
+        return res.status(500).json({ message: 'Failed to fetch student enrollments' });
+    }
+});
+
+router.post('/courses/:catalogId/enroll', authorize('student'), async (req, res) => {
+    try {
+        const identifiers = [{ catalogId: req.params.catalogId }];
+        if (mongoose.isValidObjectId(req.params.catalogId)) identifiers.push({ _id: req.params.catalogId });
+        const course = await Course.findOne({
+            $and: [
+                { $or: identifiers },
+                { isPublished: true },
+                { $or: [{ visibility: 'Public' }, { visibility: { $exists: false } }] }
+            ]
+        });
+        if (!course) return res.status(404).json({ message: 'Published course not found' });
+
+        const enrollment = await Enrollment.findOneAndUpdate(
+            { student: req.user._id, course: course._id },
+            { $setOnInsert: { student: req.user._id, course: course._id } },
+            { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+        );
+        await User.updateOne({ _id: req.user._id }, { $addToSet: { enrolledCourses: course.title } });
+        const learnerCounts = await getLearnerCounts([course]);
+        return res.status(200).json({
+            enrollment: {
+                course: serializeCourse(course, learnerCounts, true),
+                progress: enrollment.progress,
+                enrolledAt: enrollment.enrolledAt
+            }
+        });
+    } catch (error) {
+        if (error.code === 11000) {
+            try {
+                const course = await findCourseByCatalogId(req.params.catalogId);
+                const enrollment = course && await Enrollment.findOne({ student: req.user._id, course: course._id });
+                if (course && enrollment) {
+                    const learnerCounts = await getLearnerCounts([course]);
+                    return res.status(200).json({
+                        enrollment: {
+                            course: serializeCourse(course, learnerCounts, true),
+                            progress: enrollment.progress,
+                            enrolledAt: enrollment.enrolledAt
+                        }
+                    });
+                }
+            } catch (lookupError) {
+                console.error('Failed to retrieve existing course enrollment:', lookupError);
+                return res.status(500).json({ message: 'Failed to enroll in course' });
+            }
+            return res.status(409).json({ message: 'Enrollment could not be completed' });
+        }
+        console.error('Failed to enroll student:', error);
+        return res.status(500).json({ message: 'Failed to enroll in course' });
+    }
+});
+
+router.delete('/courses/:catalogId/enroll', authorize('student'), async (req, res) => {
+    try {
+        const course = await findCourseByCatalogId(req.params.catalogId);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        await Enrollment.deleteOne({ student: req.user._id, course: course._id });
+        await User.updateOne({ _id: req.user._id }, { $pull: { enrolledCourses: course.title } });
+        return res.status(200).json({ message: 'Course enrollment removed' });
+    } catch (error) {
+        console.error('Failed to remove student enrollment:', error);
+        return res.status(500).json({ message: 'Failed to remove course enrollment' });
+    }
+});
+
+router.get('/courses/:catalogId/classlist', authorize('instructor', 'admin'), async (req, res) => {
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const enrollments = await Enrollment.find({ course: course._id })
+            .populate('student', 'name email profilePicture')
+            .sort({ enrolledAt: 1 });
+        return res.status(200).json({
+            students: enrollments.filter(enrollment => enrollment.student).map(enrollment => ({
+                id: asObjectId(enrollment.student._id),
+                name: enrollment.student.name,
+                email: enrollment.student.email,
+                profilePicture: enrollment.student.profilePicture,
+                progress: enrollment.progress,
+                enrolledAt: enrollment.enrolledAt
+            }))
+        });
+    } catch (error) {
+        console.error('Failed to fetch course classlist:', error);
+        return res.status(500).json({ message: 'Failed to fetch course classlist' });
+    }
+});
+
+router.get('/courses/:catalogId/attendance', authorize('instructor', 'admin'), async (req, res) => {
+    const from = parseDateOnly(req.query.from);
+    const to = parseDateOnly(req.query.to);
+    if (!from || !to || from > to) {
+        return res.status(400).json({ message: 'Provide a valid attendance date range' });
+    }
+    const endOfDay = new Date(to);
+    endOfDay.setUTCHours(23, 59, 59, 999);
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const records = await AttendanceRecord.find({
+            course: course._id,
+            date: { $gte: from, $lte: endOfDay }
+        }).populate('student', 'email');
+        return res.status(200).json({
+            records: records.filter(record => record.student).map(record => ({
+                studentId: asObjectId(record.student._id),
+                email: record.student.email,
+                date: record.date.toISOString().slice(0, 10),
+                status: record.status
+            }))
+        });
+    } catch (error) {
+        console.error('Failed to fetch course attendance:', error);
+        return res.status(500).json({ message: 'Failed to fetch course attendance' });
+    }
+});
+
+router.put('/courses/:catalogId/attendance', authorize('instructor', 'admin'), async (req, res) => {
+    const { studentId, status } = req.body || {};
+    const date = parseDateOnly(req.body?.date);
+    if (!mongoose.isValidObjectId(studentId) || !date || !['Present', 'Absent'].includes(status)) {
+        return res.status(400).json({ message: 'Provide a valid student, date, and attendance status' });
+    }
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const isEnrolled = await Enrollment.exists({ course: course._id, student: studentId });
+        if (!isEnrolled) return res.status(404).json({ message: 'Student is not enrolled in this course' });
+
+        const record = await AttendanceRecord.findOneAndUpdate(
+            { course: course._id, student: studentId, date },
+            { $set: { status, recordedBy: req.user._id } },
+            { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+        );
+        return res.status(200).json({
+            record: { studentId: asObjectId(record.student), date: req.body.date, status: record.status }
+        });
+    } catch (error) {
+        console.error('Failed to save course attendance:', error);
+        return res.status(500).json({ message: 'Failed to save course attendance' });
+    }
+});
+
+router.get('/courses/:catalogId/activities', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    try {
+        const course = await findCourseByCatalogId(req.params.catalogId);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+
+        let activityFilter = { course: course._id };
+        if (req.user.role === 'student') {
+            const isEnrolled = await Enrollment.exists({ course: course._id, student: req.user._id });
+            if (!isEnrolled) return res.status(403).json({ message: 'Enroll in this course to view its activities' });
+            activityFilter.status = 'Published';
+        } else if (req.user.role !== 'admin' && !course.instructor.equals(req.user._id)) {
+            return res.status(403).json({ message: 'You do not manage this course' });
+        }
+
+        const activities = await CourseActivity.find(activityFilter).sort({ createdAt: -1 });
+        return res.status(200).json({
+            activities: activities.map(activity => ({
+                id: activity.clientId,
+                serverId: asObjectId(activity._id),
+                type: activity.type,
+                title: activity.title,
+                instructions: activity.instructions,
+                dueDate: activity.dueDate ? activity.dueDate.toISOString().slice(0, 10) : '',
+                status: activity.status,
+                publishedAt: activity.publishedAt,
+                learningOutcomeIds: activity.learningOutcomeIds || [],
+                quizQuestions: serializeQuizQuestions(activity.quizQuestions || [], req.user.role !== 'student'),
+                rubricCriteria: serializeRubricCriteria(activity.rubricCriteria)
+            }))
+        });
+    } catch (error) {
+        console.error('Failed to fetch course activities:', error);
+        return res.status(500).json({ message: 'Failed to fetch course activities' });
+    }
+});
+
+router.put('/courses/:catalogId/activities', authorize('instructor', 'admin'), async (req, res) => {
+    const inputs = req.body?.activities;
+    if (!Array.isArray(inputs) || inputs.length > 200) {
+        return res.status(400).json({ message: 'Provide up to 200 course activities to synchronize' });
+    }
+    for (const activity of inputs) {
+        if (
+            !activity
+            || (typeof activity.id !== 'string' && typeof activity.id !== 'number')
+            || !['Quiz', 'Assignment', 'Practical Task', 'Discussion'].includes(activity.type)
+            || typeof activity.title !== 'string'
+            || !activity.title.trim()
+            || typeof activity.instructions !== 'string'
+            || !activity.instructions.trim()
+            || !['Draft', 'Published'].includes(activity.status)
+        ) {
+            return res.status(400).json({ message: 'Each activity requires a supported type, title, instructions, and status' });
+        }
+        if (activity.dueDate && !parseDateOnly(activity.dueDate)) {
+            return res.status(400).json({ message: `Invalid due date for activity '${activity.title}'` });
+        }
+        if (activity.type === 'Quiz' && Object.prototype.hasOwnProperty.call(activity, 'quizQuestions')) {
+            const parsedQuiz = parseQuizQuestions(activity.quizQuestions);
+            if (parsedQuiz.error) return res.status(400).json({ message: parsedQuiz.error });
+        }
+        if (
+            activity.type !== 'Quiz'
+            && Array.isArray(activity.quizQuestions)
+            && activity.quizQuestions.length > 0
+        ) {
+            return res.status(400).json({ message: 'Only quiz activities can include quiz questions' });
+        }
+        if (Object.prototype.hasOwnProperty.call(activity, 'rubricCriteria')) {
+            const parsedRubric = parseRubricCriteria(activity.rubricCriteria);
+            if (parsedRubric.error) return res.status(400).json({ message: parsedRubric.error });
+        }
+        if (
+            Object.prototype.hasOwnProperty.call(activity, 'learningOutcomeIds')
+            && (
+                !Array.isArray(activity.learningOutcomeIds)
+                || activity.learningOutcomeIds.length > 100
+                || activity.learningOutcomeIds.some(id => typeof id !== 'string' || !id.trim() || id.trim().length > 100)
+            )
+        ) {
+            return res.status(400).json({ message: `Learning outcome links for activity '${activity.title}' are invalid` });
+        }
+    }
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const instructorId = course.instructor;
+        const validOutcomeIds = new Set((course.units || []).flatMap(unit => (
+            (unit.specificLearningOutcomes || [])
+                .filter(outcome => outcome.description?.trim())
+                .map(outcome => outcome.id)
+        )));
+        for (const input of inputs) {
+            if (
+                Array.isArray(input.learningOutcomeIds)
+                && input.learningOutcomeIds.some(id => !validOutcomeIds.has(id.trim()))
+            ) {
+                return res.status(400).json({ message: `Activity '${input.title}' links to a learning outcome outside this course` });
+            }
+        }
+
+        for (const input of inputs) {
+            const clientId = String(input.id);
+            const existing = await CourseActivity.findOne({ course: course._id, instructor: instructorId, clientId });
+            const publishedAt = input.status === 'Published' ? existing?.publishedAt || new Date() : null;
+            const activityChanges = {
+                type: input.type,
+                title: input.title.trim(),
+                instructions: input.instructions.trim(),
+                dueDate: input.dueDate ? parseDateOnly(input.dueDate) : null,
+                status: input.status,
+                publishedAt
+            };
+            if (Object.prototype.hasOwnProperty.call(input, 'learningOutcomeIds')) {
+                activityChanges.learningOutcomeIds = [...new Set(input.learningOutcomeIds.map(id => id.trim()))];
+            }
+            if (Object.prototype.hasOwnProperty.call(input, 'rubricCriteria')) {
+                activityChanges.rubricCriteria = parseRubricCriteria(input.rubricCriteria).criteria;
+            }
+            if (input.type !== 'Quiz') {
+                activityChanges.quizQuestions = [];
+            } else if (Object.prototype.hasOwnProperty.call(input, 'quizQuestions')) {
+                activityChanges.quizQuestions = parseQuizQuestions(input.quizQuestions).questions;
+            }
+            await CourseActivity.findOneAndUpdate(
+                { course: course._id, instructor: instructorId, clientId },
+                { $set: activityChanges },
+                { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+            );
+        }
+
+        const activities = await CourseActivity.find({ course: course._id, instructor: instructorId }).sort({ createdAt: -1 });
+        return res.status(200).json({
+            activities: activities.map(activity => ({
+                id: activity.clientId,
+                serverId: asObjectId(activity._id),
+                type: activity.type,
+                title: activity.title,
+                instructions: activity.instructions,
+                dueDate: activity.dueDate ? activity.dueDate.toISOString().slice(0, 10) : '',
+                status: activity.status,
+                publishedAt: activity.publishedAt,
+                learningOutcomeIds: activity.learningOutcomeIds || [],
+                quizQuestions: serializeQuizQuestions(activity.quizQuestions || [], true),
+                rubricCriteria: serializeRubricCriteria(activity.rubricCriteria)
+            }))
+        });
+    } catch (error) {
+        console.error('Failed to synchronize course activities:', error);
+        return res.status(500).json({ message: 'Failed to synchronize course activities' });
+    }
+});
+
+router.get('/courses/:catalogId/activity-responses', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    try {
+        const course = req.user.role === 'student'
+            ? await findCourseByCatalogId(req.params.catalogId)
+            : await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+
+        const isStudent = req.user.role === 'student';
+        if (isStudent) {
+            const isEnrolled = await Enrollment.exists({ course: course._id, student: req.user._id });
+            if (!isEnrolled) return res.status(403).json({ message: 'Enroll in this course to view activity responses' });
+        }
+
+        const activityFilter = { course: course._id };
+        if (isStudent) activityFilter.status = 'Published';
+        const activities = await CourseActivity.find(activityFilter).select('_id');
+        const activityIds = activities.map(activity => activity._id);
+        const responseFilter = { course: course._id, isPreview: { $ne: true } };
+        if (isStudent) responseFilter.student = req.user._id;
+
+        const [submissions, quizAttempts, discussionPosts] = await Promise.all([
+            Submission.find(responseFilter)
+                .populate('activity', 'title type rubricCriteria')
+                .populate('student', 'name email')
+                .sort({ submittedAt: -1 }),
+            QuizAttempt.find(responseFilter)
+                .populate('activity', 'title type learningOutcomeIds')
+                .populate('student', 'name email')
+                .sort({ submittedAt: -1 }),
+            DiscussionPost.find({
+                course: course._id,
+                activity: { $in: activityIds },
+                isPreview: { $ne: true },
+                ...(isStudent ? { status: { $ne: 'hidden' } } : {})
+            })
+                .populate('activity', 'title type')
+                .populate('author', 'name email role')
+                .sort({ createdAt: 1 })
+        ]);
+
+        return res.status(200).json({
+            submissions: submissions.map(serializeSubmission),
+            quizAttempts: quizAttempts.map(serializeQuizAttempt),
+            discussionPosts: discussionPosts.map(serializeDiscussionPost)
+        });
+    } catch (error) {
+        console.error('Failed to fetch course activity responses:', error);
+        return res.status(500).json({ message: 'Failed to fetch course activity responses' });
+    }
+});
+
+router.post(
+    '/courses/:catalogId/activities/:activityId/submissions',
+    authorize('student'),
+    loadPublishedActivityForStudent(['Assignment', 'Practical Task']),
+    handleSubmissionUpload,
+    async (req, res) => {
+        const responseText = typeof req.body?.responseText === 'string' ? req.body.responseText.trim() : '';
+        if (responseText.length > 20000) {
+            if (req.file) await fs.promises.unlink(req.file.path).catch(error => console.error('Could not remove rejected assignment upload:', error));
+            return res.status(400).json({ message: 'Assignment responses must be 20,000 characters or fewer' });
+        }
+        if (!responseText && !req.file) {
+            return res.status(400).json({ message: 'Provide a written response or attach a file' });
+        }
+
+        try {
+            const submission = await Submission.create({
+                course: req.activityCourse._id,
+                activity: req.courseActivity._id,
+                student: req.user._id,
+                assignmentTitle: req.courseActivity.title,
+                responseText,
+                rubricCriteria: serializeRubricCriteria(req.courseActivity.rubricCriteria),
+                file: req.file ? {
+                    storageKey: req.file.filename,
+                    originalName: path.basename(req.file.originalname).slice(0, 255),
+                    mimeType: req.file.mimetype,
+                    size: req.file.size
+                } : undefined,
+                status: 'submitted',
+                isPreview: false
+            });
+            await submission.populate([
+                { path: 'activity', select: 'title type rubricCriteria' },
+                { path: 'student', select: 'name email' }
+            ]);
+            return res.status(201).json({ submission: serializeSubmission(submission) });
+        } catch (error) {
+            if (req.file) {
+                await fs.promises.unlink(req.file.path).catch(cleanupError => {
+                    console.error('Could not remove failed assignment upload:', cleanupError);
+                });
+            }
+            console.error('Failed to save assignment submission:', error);
+            return res.status(500).json({ message: 'Failed to save assignment submission' });
+        }
+    }
+);
+
+router.post(
+    '/courses/:catalogId/activities/:activityId/quiz-attempts',
+    authorize('student'),
+    loadPublishedActivityForStudent('Quiz'),
+    async (req, res) => {
+        const questions = req.courseActivity.quizQuestions || [];
+        if (!questions.length) {
+            return res.status(409).json({ message: 'This quiz has no questions configured yet' });
+        }
+
+        const submittedAnswers = req.body?.answers;
+        if (!Array.isArray(submittedAnswers) || submittedAnswers.length !== questions.length) {
+            return res.status(400).json({ message: 'Answer every quiz question before submitting' });
+        }
+
+        const answerByQuestion = new Map();
+        for (const answer of submittedAnswers) {
+            if (
+                !answer
+                || !mongoose.isValidObjectId(answer.questionId)
+                || !mongoose.isValidObjectId(answer.optionId)
+                || answerByQuestion.has(String(answer.questionId))
+            ) {
+                return res.status(400).json({ message: 'Provide one valid answer for each quiz question' });
+            }
+            answerByQuestion.set(String(answer.questionId), String(answer.optionId));
+        }
+
+        let correctCount = 0;
+        const answers = [];
+        for (const question of questions) {
+            const optionId = answerByQuestion.get(asObjectId(question._id));
+            const option = question.options.find(item => asObjectId(item._id) === optionId);
+            if (!option) return res.status(400).json({ message: 'Each selected answer must belong to its quiz question' });
+            if (option.isCorrect) correctCount += 1;
+            answers.push({ questionId: question._id, optionId: option._id });
+        }
+
+        try {
+            const previousAttempt = await QuizAttempt.findOne({
+                activity: req.courseActivity._id,
+                student: req.user._id
+            }).sort({ attemptNumber: -1 }).select('attemptNumber');
+            const attemptNumber = (previousAttempt?.attemptNumber || 0) + 1;
+            const attempt = await QuizAttempt.create({
+                course: req.activityCourse._id,
+                activity: req.courseActivity._id,
+                student: req.user._id,
+                answers,
+                attemptNumber,
+                score: Math.round((correctCount / questions.length) * 100),
+                isPreview: false
+            });
+            return res.status(201).json({
+                attempt: {
+                    id: asObjectId(attempt._id),
+                    activityId: asObjectId(req.courseActivity._id),
+                    attemptNumber: attempt.attemptNumber,
+                    score: attempt.score,
+                    submittedAt: attempt.submittedAt
+                }
+            });
+        } catch (error) {
+            if (error.code === 11000) {
+                return res.status(409).json({ message: 'Another quiz attempt was submitted at the same time. Please try again.' });
+            }
+            console.error('Failed to save quiz attempt:', error);
+            return res.status(500).json({ message: 'Failed to save quiz attempt' });
+        }
+    }
+);
+
+router.post('/courses/:catalogId/activities/:activityId/discussions', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const parentPostId = req.body?.parentPostId || null;
+    if (!message || message.length > 10000) {
+        return res.status(400).json({ message: 'Discussion posts must contain between 1 and 10,000 characters' });
+    }
+
+    try {
+        const course = req.user.role === 'student'
+            ? await findCourseByCatalogId(req.params.catalogId)
+            : await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        if (req.user.role === 'student') {
+            const isEnrolled = await Enrollment.exists({ course: course._id, student: req.user._id });
+            if (!isEnrolled) return res.status(403).json({ message: 'Enroll in this course to post in its discussions' });
+        }
+        if (!mongoose.isValidObjectId(req.params.activityId)) {
+            return res.status(404).json({ message: 'Discussion activity not found' });
+        }
+        const activity = await CourseActivity.findOne({
+            _id: req.params.activityId,
+            course: course._id,
+            type: 'Discussion',
+            status: 'Published'
+        });
+        if (!activity) return res.status(404).json({ message: 'Published discussion activity not found' });
+
+        let parentPost = null;
+        if (parentPostId) {
+            if (!mongoose.isValidObjectId(parentPostId)) {
+                return res.status(400).json({ message: 'Invalid discussion reply target' });
+            }
+            parentPost = await DiscussionPost.findOne({
+                _id: parentPostId,
+                course: course._id,
+                activity: activity._id,
+                status: { $ne: 'hidden' }
+            });
+            if (!parentPost) return res.status(404).json({ message: 'Discussion post to reply to was not found' });
+        }
+
+        const post = await DiscussionPost.create({
+            course: course._id,
+            activity: activity._id,
+            author: req.user._id,
+            parentPost: parentPost?._id || null,
+            message,
+            status: 'visible',
+            isPreview: false
+        });
+        await post.populate([
+            { path: 'activity', select: 'title type' },
+            { path: 'author', select: 'name email role' }
+        ]);
+        return res.status(201).json({ discussionPost: serializeDiscussionPost(post) });
+    } catch (error) {
+        console.error('Failed to save discussion post:', error);
+        return res.status(500).json({ message: 'Failed to save discussion post' });
+    }
+});
+
+router.patch('/courses/:catalogId/discussions/:postId', authorize('instructor', 'admin'), async (req, res) => {
+    const { status } = req.body || {};
+    if (!['visible', 'hidden', 'resolved'].includes(status)) {
+        return res.status(400).json({ message: 'Discussion status must be visible, hidden, or resolved' });
+    }
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        if (!mongoose.isValidObjectId(req.params.postId)) {
+            return res.status(404).json({ message: 'Discussion post not found' });
+        }
+        const post = await DiscussionPost.findOneAndUpdate(
+            { _id: req.params.postId, course: course._id, isPreview: { $ne: true } },
+            { $set: { status } },
+            { new: true, runValidators: true }
+        ).populate([
+            { path: 'activity', select: 'title type' },
+            { path: 'author', select: 'name email role' }
+        ]);
+        if (!post) return res.status(404).json({ message: 'Discussion post not found' });
+        return res.status(200).json({ discussionPost: serializeDiscussionPost(post) });
+    } catch (error) {
+        console.error('Failed to moderate discussion post:', error);
+        return res.status(500).json({ message: 'Failed to update discussion post' });
+    }
+});
+
+router.patch('/courses/:catalogId/submissions/:submissionId', authorize('instructor', 'admin'), async (req, res) => {
+    const { grade, feedback = '', status = 'graded', rubricScores = [] } = req.body || {};
+    if (
+        !Number.isFinite(grade)
+        || grade < 0
+        || grade > 100
+        || typeof feedback !== 'string'
+        || feedback.length > 5000
+        || !Array.isArray(rubricScores)
+        || rubricScores.length > 20
+    ) {
+        return res.status(400).json({ message: 'Provide a score from 0 to 100 and feedback of 5,000 characters or fewer' });
+    }
+    if (rubricScores.some(score => (
+        !score
+        || typeof score.criterionId !== 'string'
+        || !score.criterionId.trim()
+        || !Number.isInteger(score.score)
+        || score.score < 0
+    ))) {
+        return res.status(400).json({ message: 'Provide valid whole-number scores for rubric criteria' });
+    }
+    if (new Set(rubricScores.map(score => score.criterionId)).size !== rubricScores.length) {
+        return res.status(400).json({ message: 'A rubric criterion can only be scored once' });
+    }
+    if (!['graded', 'revision_requested'].includes(status)) {
+        return res.status(400).json({ message: 'Submission status must be graded or revision_requested' });
+    }
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        if (!mongoose.isValidObjectId(req.params.submissionId)) {
+            return res.status(404).json({ message: 'Submission not found' });
+        }
+        const existingSubmission = await Submission.findOne({
+            _id: req.params.submissionId,
+            course: course._id,
+            isPreview: { $ne: true }
+        });
+        if (!existingSubmission) return res.status(404).json({ message: 'Submission not found' });
+        const criteriaById = new Map((existingSubmission.rubricCriteria || []).map(criterion => [criterion.id, criterion]));
+        if (rubricScores.some(score => {
+            const criterion = criteriaById.get(score.criterionId);
+            return !criterion || score.score > criterion.maxScore;
+        })) {
+            return res.status(400).json({ message: 'Each rubric score must match a submission criterion and its maximum score' });
+        }
+        const submission = await Submission.findOneAndUpdate(
+            { _id: req.params.submissionId, course: course._id, isPreview: { $ne: true } },
+            { $set: {
+                grade,
+                feedback: feedback.trim(),
+                rubricScores,
+                status,
+                gradedBy: req.user._id,
+                gradedAt: new Date()
+            } },
+            { new: true, runValidators: true }
+        ).populate([
+            { path: 'activity', select: 'title type rubricCriteria' },
+            { path: 'student', select: 'name email' }
+        ]);
+        if (!submission) return res.status(404).json({ message: 'Submission not found' });
+        return res.status(200).json({ submission: serializeSubmission(submission) });
+    } catch (error) {
+        console.error('Failed to grade assignment submission:', error);
+        return res.status(500).json({ message: 'Failed to save assignment feedback' });
+    }
+});
+
+router.get('/submissions/:submissionId/file', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.submissionId)) {
+            return res.status(404).json({ message: 'Submission file not found' });
+        }
+        const submission = await Submission.findById(req.params.submissionId);
+        if (!submission?.file?.storageKey) return res.status(404).json({ message: 'Submission file not found' });
+
+        if (req.user.role === 'student') {
+            if (!submission.student.equals(req.user._id) || submission.isPreview) {
+                return res.status(403).json({ message: 'You cannot access this submission file' });
+            }
+            const isEnrolled = await Enrollment.exists({ course: submission.course, student: req.user._id });
+            if (!isEnrolled) return res.status(403).json({ message: 'Course enrollment is required to access this file' });
+        } else {
+            const course = await findOwnedCourse(req.params.catalogId || String(submission.course), req.user);
+            if (!course || !course._id.equals(submission.course) || submission.isPreview) {
+                return res.status(403).json({ message: 'You cannot access this submission file' });
+            }
+        }
+
+        const safeStorageKey = path.basename(submission.file.storageKey);
+        if (safeStorageKey !== submission.file.storageKey) {
+            return res.status(404).json({ message: 'Submission file not found' });
+        }
+        const filePath = path.join(submissionUploadDirectory, safeStorageKey);
+        return res.download(filePath, submission.file.originalName, error => {
+            if (error && !res.headersSent) {
+                console.error('Failed to download assignment submission:', error);
+                res.status(error.code === 'ENOENT' ? 404 : 500).json({
+                    message: error.code === 'ENOENT' ? 'Submission file is no longer available' : 'Failed to download submission file'
+                });
+            }
+        });
+    } catch (error) {
+        console.error('Failed to retrieve assignment submission file:', error);
+        return res.status(500).json({ message: 'Failed to retrieve submission file' });
+    }
+});
+
+module.exports = router;

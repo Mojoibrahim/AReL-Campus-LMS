@@ -1,18 +1,11 @@
 import axios from 'axios';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import FloatingChatBot from '../../components/FloatingChatBot';
 import ProfileEditor from '../../components/ProfileEditor';
 import './AdminDashboard.css';
+
+const EnrollmentChart = lazy(() => import('./EnrollmentChart'));
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 
@@ -523,16 +516,9 @@ function AdminDashboard() {
               </div>
               <div className="chart-summary"><strong>{range === '7 days' ? '441' : range === '30 days' ? '975' : '4,864'}</strong><span>new enrollments</span><span className="chart-positive"><Icon name="arrowUp" size={13} /> 14.6%</span></div>
               <div className="enrollment-chart">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={enrollmentData[range]} margin={{ top: 12, right: 8, left: -18, bottom: 0 }}>
-                    <defs><linearGradient id="enrollmentFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#7763e8" stopOpacity={0.2} /><stop offset="95%" stopColor="#7763e8" stopOpacity={0.01} /></linearGradient></defs>
-                    <CartesianGrid stroke="#edf0f6" vertical={false} />
-                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 11 }} dy={10} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 11 }} />
-                    <Tooltip contentStyle={{ border: '1px solid #edf0f6', borderRadius: 10, boxShadow: '0 8px 24px rgba(32, 42, 70, .1)' }} />
-                    <Area type="monotone" dataKey="enrollments" name="Enrollments" stroke="#7661e8" strokeWidth={2.5} fill="url(#enrollmentFill)" activeDot={{ r: 5, fill: '#7661e8', stroke: '#fff', strokeWidth: 2 }} />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <Suspense fallback={<div role="status" aria-live="polite" style={{ height: '100%', display: 'grid', placeItems: 'center' }}>Loading chart...</div>}>
+                  <EnrollmentChart data={enrollmentData[range]} />
+                </Suspense>
               </div>
               <div className="chart-legend"><span className="legend-dot" /> New enrollments <span className="chart-caption">Updated just now</span></div>
             </article>
