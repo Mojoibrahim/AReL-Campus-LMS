@@ -129,14 +129,10 @@ exports.verifyOTP = async(req, res) => {
                 secondName: user.secondName,
                 lastName: user.lastName,
                 preferredName: user.preferredName,
-                dateOfBirth: user.dateOfBirth,
-                gender: user.gender,
-                countryOfOrigin: user.countryOfOrigin,
-                countryOfResidence: user.countryOfResidence,
-                streetOfResidence: user.streetOfResidence,
-                countyOfResidence: user.countyOfResidence,
-                postalCode: user.postalCode,
-                phoneNumber: user.phoneNumber
+                phoneNumber: user.phoneNumber,
+                grade: user.grade ?? null,
+                className: user.className || '',
+                academicYear: user.academicYear || ''
             }
         });
     } catch (error) {
@@ -162,14 +158,10 @@ exports.getOAuthSession = (req, res) => {
         secondName: req.user.secondName,
         lastName: req.user.lastName,
         preferredName: req.user.preferredName,
-        dateOfBirth: req.user.dateOfBirth,
-        gender: req.user.gender,
-        countryOfOrigin: req.user.countryOfOrigin,
-        countryOfResidence: req.user.countryOfResidence,
-        streetOfResidence: req.user.streetOfResidence,
-        countyOfResidence: req.user.countyOfResidence,
-        postalCode: req.user.postalCode,
-        phoneNumber: req.user.phoneNumber
+        phoneNumber: req.user.phoneNumber,
+        grade: req.user.grade ?? null,
+        className: req.user.className || '',
+        academicYear: req.user.academicYear || ''
     };
     const token = jwt.sign({ id: user.id, role: user.role },
         process.env.JWT_SECRET, { expiresIn: '1d' }

@@ -70,6 +70,14 @@ const courseActivitySchema = new mongoose.Schema({
         default: [],
         validate: value => value.length <= 100
     },
+    evidenceTypes: {
+        type: [{
+            type: String,
+            enum: ['written', 'quiz', 'practical', 'project', 'oral', 'audio', 'observation', 'reflection', 'portfolio', 'photo', 'video']
+        }],
+        default: [],
+        validate: value => value.length <= 20
+    },
     rubricCriteria: {
         type: [rubricCriterionSchema],
         default: [],

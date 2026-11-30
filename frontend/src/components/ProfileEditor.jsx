@@ -68,18 +68,6 @@ const studentProfileSections = [
       { name: 'secondName', label: 'Second name' },
       { name: 'lastName', label: 'Last name', autoComplete: 'family-name' },
       { name: 'preferredName', label: 'Preferred name', autoComplete: 'nickname' },
-      { name: 'dateOfBirth', label: 'Date of birth', type: 'date' },
-      { name: 'gender', label: 'Gender', autoComplete: 'sex' },
-      { name: 'countryOfOrigin', label: 'Country of origin', autoComplete: 'country-name' },
-    ],
-  },
-  {
-    title: 'Address information',
-    fields: [
-      { name: 'countryOfResidence', label: 'Country of residence', autoComplete: 'country-name' },
-      { name: 'streetOfResidence', label: 'Street of residence', autoComplete: 'street-address' },
-      { name: 'countyOfResidence', label: 'County of residence' },
-      { name: 'postalCode', label: 'Zip/Postal code', autoComplete: 'postal-code' },
     ],
   },
   {
@@ -93,19 +81,11 @@ const studentProfileSections = [
 
 function getStudentDetails(user) {
   const nameParts = (user.name || '').trim().split(/\s+/).filter(Boolean);
-  const dateOfBirth = user.dateOfBirth ? new Date(user.dateOfBirth) : null;
   return {
     firstName: user.firstName ?? nameParts[0] ?? '',
     secondName: user.secondName ?? (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : ''),
     lastName: user.lastName ?? (nameParts.length > 1 ? nameParts[nameParts.length - 1] : ''),
     preferredName: user.preferredName || '',
-    dateOfBirth: dateOfBirth && !Number.isNaN(dateOfBirth.getTime()) ? dateOfBirth.toISOString().slice(0, 10) : '',
-    gender: user.gender || '',
-    countryOfOrigin: user.countryOfOrigin || '',
-    countryOfResidence: user.countryOfResidence || '',
-    streetOfResidence: user.streetOfResidence || '',
-    countyOfResidence: user.countyOfResidence || '',
-    postalCode: user.postalCode || '',
     email: user.email || '',
     phoneNumber: user.phoneNumber || '',
   };

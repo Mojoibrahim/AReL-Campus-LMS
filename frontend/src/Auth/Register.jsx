@@ -6,6 +6,7 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 
 export default function Register() {
   const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -42,6 +43,7 @@ export default function Register() {
       await axios.post(`${BACKEND_URL}/api/auth/register`, {
         email,
         password,
+        name: name.trim(),
       }, {
         withCredentials: true // Instructs Axios to allow the browser to accept and store the Session ID cookie sent by the server upon successful registration.
       });
@@ -83,8 +85,17 @@ export default function Register() {
         
         <h2 style={{ fontSize: '28px', fontWeight: '700', color: '#111827', margin: '0 0 8px 0', letterSpacing: '-0.025em' }}>Create an Account</h2>
         <p style={{ fontSize: '15px', color: '#6B7280', margin: '0 0 28px 0' }}>Join us today to get started.</p>
+        <p style={{ fontSize: '13px', lineHeight: 1.5, color: '#4B5563', margin: '0 0 20px 0' }}>
+          For younger learners, a caregiver or teacher should help set up this account and keep its sign-in details. School staff manage grade and class placement. We do not ask for a learner's birth date or home address.
+        </p>
 
         <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={{ textAlign: 'left' }}>
+            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>Learner display name (optional)</label>
+            <input type="text" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name"
+              style={{ width: '100%', height: '46px', paddingLeft: '14px', borderRadius: '10px', border: '1px solid #D1D5DB', fontSize: '15px', outline: 'none', boxSizing: 'border-box' }}
+            />
+          </div>
           <div style={{ textAlign: 'left' }}>
             <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>Email Address</label>
             <div style={{ position: 'relative' }}>

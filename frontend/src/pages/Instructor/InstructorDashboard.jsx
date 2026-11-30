@@ -2,32 +2,29 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import FloatingChatBot from '../../components/FloatingChatBot';
 import ProfileEditor from '../../components/ProfileEditor';
+import { cbcLearningBands, getCbcBandForGrade, isCbcSubjectCourse } from '../../utils/cbcCurriculum';
 import { courseCatalogStorageKey, normalizeCourseHierarchy, readStoredArray, writeStoredArray } from '../../utils/courseCatalog';
 import learningApi, { getLearningApiError } from '../../utils/learningApi';
 import './InstructorDashboard.css';
 
-const initialCourses = [
-  { id: 'digital', title: 'Digital Skills for the Workplace', category: 'Digital literacy', learners: 84, completion: 76, lessons: 12, color: 'violet', initials: 'DS', updated: 'Updated 2 days ago', status: 'published', visibility: 'Public', drip: 'Open access', enrollmentLimit: '', units: [{ title: 'Digital safety essentials', modules: [{ title: 'Digital safety essentials', prerequisite: 'None', topics: ['Protecting personal information', 'Recognizing online risks'] }] }, { title: 'Password management', modules: [{ title: 'Password management', prerequisite: 'Digital safety essentials', topics: ['Creating strong passwords', 'Using a password manager'] }] }] },
-  { id: 'analytics', title: 'Introduction to Data Analytics', category: 'Technology', learners: 62, completion: 58, lessons: 10, color: 'blue', initials: 'DA', updated: 'Updated yesterday', status: 'published', visibility: 'Public', drip: 'Open access', enrollmentLimit: '', units: [{ title: 'Reading your first dataset', modules: [{ title: 'Reading your first dataset', prerequisite: 'None', topics: ['Rows, columns, and data types', 'Finding patterns in a table'] }] }] },
-  { id: 'business', title: 'Entrepreneurship & Business', category: 'Business', learners: 48, completion: 89, lessons: 8, color: 'amber', initials: 'EB', updated: 'Updated 5 days ago', status: 'published', visibility: 'Public', drip: 'Open access', enrollmentLimit: '', units: [{ title: 'Finding a business idea', modules: [{ title: 'Finding a business idea', prerequisite: 'None', topics: ['Identifying customer needs', 'Evaluating an opportunity'] }] }] },
-];
+const initialCourses = [];
 
 const initialSubmissions = [
-  { id: 1, learner: 'Joyce Muthoni', initials: 'JM', courseId: 'digital', cohort: 'Cohort A', assignment: 'Digital safety reflection', submitted: '12 min ago', submittedAt: new Date(Date.now() - 12 * 60 * 1000), status: 'Needs review', onTime: true, color: 'peach' },
-  { id: 2, learner: 'Daniel Omondi', initials: 'DO', courseId: 'analytics', cohort: 'Cohort B', assignment: 'Reading a data chart', submitted: '38 min ago', submittedAt: new Date(Date.now() - 38 * 60 * 1000), status: 'Needs review', onTime: false, color: 'blue' },
-  { id: 3, learner: 'Alice Wambui', initials: 'AW', courseId: 'business', cohort: 'Cohort A', assignment: 'Business idea canvas', submitted: '1 hr ago', submittedAt: new Date(Date.now() - 60 * 60 * 1000), status: 'Reviewed', onTime: true, color: 'green' },
-  { id: 4, learner: 'Brian Kamau', initials: 'BK', courseId: 'digital', cohort: 'Cohort B', assignment: 'Create a strong password guide', submitted: 'Yesterday', submittedAt: new Date(Date.now() - 24 * 60 * 60 * 1000), status: 'Needs review', onTime: false, color: 'purple' },
+  { id: 1, learner: 'Joyce Muthoni', initials: 'JM', courseId: 'mathematics-grade-1', cohort: 'Cohort A', assignment: 'Grade 1 Mathematics number patterns', submitted: '12 min ago', submittedAt: new Date(Date.now() - 12 * 60 * 1000), status: 'Needs review', onTime: true, color: 'peach' },
+  { id: 2, learner: 'Daniel Omondi', initials: 'DO', courseId: 'science-grade-4', cohort: 'Cohort B', assignment: 'Grade 4 Science & Technology observation', submitted: '38 min ago', submittedAt: new Date(Date.now() - 38 * 60 * 1000), status: 'Needs review', onTime: false, color: 'blue' },
+  { id: 3, learner: 'Alice Wambui', initials: 'AW', courseId: 'social-studies-grade-4', cohort: 'Cohort A', assignment: 'Grade 4 Social Studies project', submitted: '1 hr ago', submittedAt: new Date(Date.now() - 60 * 60 * 1000), status: 'Reviewed', onTime: true, color: 'green' },
+  { id: 4, learner: 'Brian Kamau', initials: 'BK', courseId: 'english-grade-1', cohort: 'Cohort B', assignment: 'Grade 1 English oral activity', submitted: 'Yesterday', submittedAt: new Date(Date.now() - 24 * 60 * 60 * 1000), status: 'Needs review', onTime: false, color: 'purple' },
 ];
 
 const learners = [
-  { name: 'Joyce Muthoni', email: 'joyce.muthoni@example.com', grade: 'Grade 1', initials: 'JM', courseId: 'digital', course: 'Digital Skills for the Workplace', progress: 92, activity: 'Today', activityDays: 0, videoCompletion: 96, discussions: 4, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 84, 92, 91], color: 'peach' },
-  { name: 'Daniel Omondi', email: 'daniel.omondi@example.com', grade: 'Grade 4', initials: 'DO', courseId: 'analytics', course: 'Introduction to Data Analytics', progress: 68, activity: 'Today', activityDays: 0, videoCompletion: 72, discussions: 2, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [100, 78, 64, 30], color: 'blue' },
-  { name: 'Alice Wambui', email: 'alice.wambui@example.com', grade: 'Grade 4', initials: 'AW', courseId: 'business', course: 'Entrepreneurship & Business', progress: 54, activity: 'Yesterday', activityDays: 1, videoCompletion: 49, discussions: 1, failedQuizAttempts: 0, overdueAssignments: 1, moduleProgress: [100, 65, 40, 11], color: 'green' },
-  { name: 'Brian Kamau', email: 'brian.kamau@example.com', grade: 'Grade 1', initials: 'BK', courseId: 'digital', course: 'Digital Skills for the Workplace', progress: 31, activity: '8 days ago', activityDays: 8, videoCompletion: 28, discussions: 0, failedQuizAttempts: 2, overdueAssignments: 2, moduleProgress: [80, 35, 0, 0], color: 'purple' },
-  { name: 'Amina Hassan', email: 'amina.hassan@example.com', grade: 'Grade 1', initials: 'AH', courseId: 'digital', course: 'Digital Skills for the Workplace', progress: 76, activity: 'Yesterday', activityDays: 1, videoCompletion: 81, discussions: 3, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 70, 65, 50], color: 'blue' },
-  { name: 'Peter Mwangi', email: 'peter.mwangi@example.com', grade: 'Grade 1', initials: 'PM', courseId: 'digital', course: 'Digital Skills for the Workplace', progress: 61, activity: '2 days ago', activityDays: 2, videoCompletion: 58, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [90, 60, 42, 30], color: 'green' },
-  { name: 'Faith Njeri', email: 'faith.njeri@example.com', grade: 'Grade 4', initials: 'FN', courseId: 'analytics', course: 'Introduction to Data Analytics', progress: 83, activity: 'Today', activityDays: 0, videoCompletion: 88, discussions: 5, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 92, 80, 60], color: 'peach' },
-  { name: 'Kevin Otieno', email: 'kevin.otieno@example.com', grade: 'Grade 4', initials: 'KO', courseId: 'business', course: 'Entrepreneurship & Business', progress: 42, activity: '3 days ago', activityDays: 3, videoCompletion: 40, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 1, moduleProgress: [100, 55, 20, 0], color: 'purple' },
+  { name: 'Joyce Muthoni', email: 'joyce.muthoni@example.com', grade: 'Grade 1', initials: 'JM', courseId: 'mathematics-grade-1', course: 'Grade 1 Mathematics', progress: 92, activity: 'Today', activityDays: 0, videoCompletion: 96, discussions: 4, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 84, 92, 91], color: 'peach' },
+  { name: 'Daniel Omondi', email: 'daniel.omondi@example.com', grade: 'Grade 4', initials: 'DO', courseId: 'science-grade-4', course: 'Grade 4 Science & Technology', progress: 68, activity: 'Today', activityDays: 0, videoCompletion: 72, discussions: 2, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [100, 78, 64, 30], color: 'blue' },
+  { name: 'Alice Wambui', email: 'alice.wambui@example.com', grade: 'Grade 4', initials: 'AW', courseId: 'social-studies-grade-4', course: 'Grade 4 Social Studies', progress: 54, activity: 'Yesterday', activityDays: 1, videoCompletion: 49, discussions: 1, failedQuizAttempts: 0, overdueAssignments: 1, moduleProgress: [100, 65, 40, 11], color: 'green' },
+  { name: 'Brian Kamau', email: 'brian.kamau@example.com', grade: 'Grade 1', initials: 'BK', courseId: 'english-grade-1', course: 'Grade 1 English', progress: 31, activity: '8 days ago', activityDays: 8, videoCompletion: 28, discussions: 0, failedQuizAttempts: 2, overdueAssignments: 2, moduleProgress: [80, 35, 0, 0], color: 'purple' },
+  { name: 'Amina Hassan', email: 'amina.hassan@example.com', grade: 'Grade 1', initials: 'AH', courseId: 'kiswahili-grade-1', course: 'Grade 1 Kiswahili', progress: 76, activity: 'Yesterday', activityDays: 1, videoCompletion: 81, discussions: 3, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 70, 65, 50], color: 'blue' },
+  { name: 'Peter Mwangi', email: 'peter.mwangi@example.com', grade: 'Grade 1', initials: 'PM', courseId: 'environmental-activities-grade-1', course: 'Grade 1 Environmental Activities', progress: 61, activity: '2 days ago', activityDays: 2, videoCompletion: 58, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [90, 60, 42, 30], color: 'green' },
+  { name: 'Faith Njeri', email: 'faith.njeri@example.com', grade: 'Grade 4', initials: 'FN', courseId: 'ksl-grade-4', course: 'Grade 4 KSL', progress: 83, activity: 'Today', activityDays: 0, videoCompletion: 88, discussions: 5, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 92, 80, 60], color: 'peach' },
+  { name: 'Kevin Otieno', email: 'kevin.otieno@example.com', grade: 'Grade 4', initials: 'KO', courseId: 'agriculture-grade-4', course: 'Grade 4 Agriculture & Nutrition', progress: 42, activity: '3 days ago', activityDays: 3, videoCompletion: 40, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 1, moduleProgress: [100, 55, 20, 0], color: 'purple' },
 ];
 
 const getUpcomingDate = (days, hour) => {
@@ -38,35 +35,35 @@ const getUpcomingDate = (days, hour) => {
 };
 
 const sessions = [
-  { date: getUpcomingDate(0, 14), title: 'Digital safety: live Q&A', courseId: 'digital', color: 'violet' },
-  { date: getUpcomingDate(2, 10), title: 'Understanding your first dataset', courseId: 'analytics', color: 'blue' },
-  { date: getUpcomingDate(5, 13), title: 'Building a business model', courseId: 'business', color: 'amber' },
+  { date: getUpcomingDate(0, 14), title: 'Grade 1 Mathematics: live Q&A', courseId: 'mathematics-grade-1', color: 'violet' },
+  { date: getUpcomingDate(2, 10), title: 'Grade 4 Science & Technology: inquiry session', courseId: 'science-grade-4', color: 'blue' },
+  { date: getUpcomingDate(5, 13), title: 'Grade 4 Social Studies: group discussion', courseId: 'social-studies-grade-4', color: 'amber' },
 ];
 
 const pastSessions = [
-  { date: getUpcomingDate(-3, 14), title: 'Digital safety: learner clinic', courseId: 'digital', recording: 'Recording unavailable' },
-  { date: getUpcomingDate(-7, 10), title: 'Getting started with spreadsheets', courseId: 'analytics', recording: 'Recording unavailable' },
+  { date: getUpcomingDate(-3, 14), title: 'Grade 1 English: learner clinic', courseId: 'english-grade-1', recording: 'Recording unavailable' },
+  { date: getUpcomingDate(-7, 10), title: 'Grade 4 Science & Technology: inquiry review', courseId: 'science-grade-4', recording: 'Recording unavailable' },
 ];
 
 const initialDiscussions = [
-  { id: 1, course: 'Digital Skills for the Workplace', author: 'Joyce Muthoni', message: 'Could you clarify the password manager exercise?', status: 'Open', flagged: false, cohort: 'Cohort A' },
-  { id: 2, course: 'Introduction to Data Analytics', author: 'Daniel Omondi', message: 'I shared my chart in the class discussion.', status: 'Pending approval', flagged: true, cohort: 'Cohort B' },
+  { id: 1, course: 'Grade 1 Mathematics', author: 'Joyce Muthoni', message: 'Could you explain another way to group these numbers?', status: 'Open', flagged: false, cohort: 'Cohort A' },
+  { id: 2, course: 'Grade 4 Science & Technology', author: 'Daniel Omondi', message: 'I shared my observation in the class discussion.', status: 'Pending approval', flagged: true, cohort: 'Cohort B' },
 ];
 
 const sampleRevenue = [
-  { course: 'Digital Skills for the Workplace', revenue: 84200, coupons: 14, refunds: 2, renewals: 8 },
-  { course: 'Introduction to Data Analytics', revenue: 61900, coupons: 9, refunds: 1, renewals: 5 },
-  { course: 'Entrepreneurship & Business', revenue: 47300, coupons: 6, refunds: 3, renewals: 4 },
+  { course: 'Mathematics', revenue: 84200, coupons: 14, refunds: 2, renewals: 8 },
+  { course: 'Science & Technology', revenue: 61900, coupons: 9, refunds: 1, renewals: 5 },
+  { course: 'Social Studies', revenue: 47300, coupons: 6, refunds: 3, renewals: 4 },
 ];
 
 const sampleTransactions = [
-  { id: 'TX-2408', date: 'Oct 28', description: 'Digital Skills enrollment', amount: 12500, status: 'Settled' },
-  { id: 'TX-2407', date: 'Oct 24', description: 'Analytics subscription renewal', amount: 8400, status: 'Settled' },
-  { id: 'TX-2406', date: 'Oct 21', description: 'Business course refund', amount: -3200, status: 'Sample refund' },
+  { id: 'TX-2408', date: 'Oct 28', description: 'Mathematics enrollment', amount: 12500, status: 'Settled' },
+  { id: 'TX-2407', date: 'Oct 24', description: 'Science & Technology subscription renewal', amount: 8400, status: 'Settled' },
+  { id: 'TX-2406', date: 'Oct 21', description: 'Social Studies course refund', amount: -3200, status: 'Sample refund' },
 ];
 
 const learnerActivity = [
-  { learner: 'Joyce Muthoni', activity: 'Completed Digital safety essentials video', time: 'Today · 9:42 AM', kind: 'Video' },
+  { learner: 'Joyce Muthoni', activity: 'Completed Grade 1 Mathematics activity', time: 'Today · 9:42 AM', kind: 'Activity' },
   { learner: 'Daniel Omondi', activity: 'Posted a question in course Q&A', time: 'Today · 8:16 AM', kind: 'Discussion' },
   { learner: 'Alice Wambui', activity: 'Signed in and resumed module 2', time: 'Yesterday · 4:30 PM', kind: 'Login' },
   { learner: 'Brian Kamau', activity: 'Last recorded course activity', time: '8 days ago', kind: 'Login' },
@@ -108,13 +105,35 @@ const createBlankQuizQuestion = () => {
 const createLearningOutcome = () => ({
   id: `outcome-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   description: '',
+  assessmentEvidence: [],
 });
+
+const evidenceTypeOptions = [
+  ['written', 'Written response'],
+  ['quiz', 'Quiz'],
+  ['practical', 'Practical task'],
+  ['project', 'Project'],
+  ['oral', 'Oral explanation'],
+  ['audio', 'Audio recording'],
+  ['observation', 'Teacher observation'],
+  ['reflection', 'Learner reflection'],
+  ['portfolio', 'Portfolio'],
+  ['photo', 'Photo evidence'],
+  ['video', 'Video evidence'],
+];
 
 const createBlankRubricCriterion = () => ({
   id: `criterion-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   label: '',
   description: '',
   maxScore: 4,
+  performanceLevels: [],
+});
+
+const createBlankPerformanceLevel = () => ({
+  key: `level-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  label: '',
+  description: '',
 });
 
 const getStudentPreviewStorageKeys = (instructorId, courseId) => {
@@ -244,7 +263,7 @@ function LearningOutcomePicker({ outcomes, selectedIds, onChange, label }) {
   );
 }
 
-function RubricCriteriaEditor({ criteria, onChange, disabled = false }) {
+function RubricCriteriaEditor({ criteria, onChange, performanceLevels = [], disabled = false }) {
   const rubricCriteria = Array.isArray(criteria) ? criteria : [];
   return (
     <fieldset className="course-rubric-editor">
@@ -286,6 +305,58 @@ function RubricCriteriaEditor({ criteria, onChange, disabled = false }) {
               )))}
             />
           </label>
+          <div className="course-rubric-performance-levels">
+            <strong>Competency descriptors (optional)</strong>
+            {performanceLevels.length > 0 && !disabled && (
+              <button type="button" className="text-link" onClick={() => onChange(rubricCriteria.map((item, itemIndex) => (
+                itemIndex === index
+                  ? { ...item, performanceLevels: performanceLevels.map((level) => ({ ...level })) }
+                  : item
+              )))}>Use school descriptors</button>
+            )}
+            {(criterion.performanceLevels || []).map((level, levelIndex) => (
+              <div className="course-rubric-performance-level" key={level.key}>
+                <input
+                  aria-label={`Descriptor ${levelIndex + 1} name for ${criterion.label || 'criterion'}`}
+                  value={level.label}
+                  disabled={disabled}
+                  placeholder="e.g. Beginning"
+                  onChange={(event) => onChange(rubricCriteria.map((item, itemIndex) => (
+                    itemIndex === index
+                      ? { ...item, performanceLevels: item.performanceLevels.map((entry, entryIndex) => (
+                        entryIndex === levelIndex ? { ...entry, label: event.target.value } : entry
+                      )) }
+                      : item
+                  )))}
+                />
+                <input
+                  aria-label={`Descriptor ${levelIndex + 1} explanation for ${criterion.label || 'criterion'}`}
+                  value={level.description}
+                  disabled={disabled}
+                  placeholder="Describe observable performance"
+                  onChange={(event) => onChange(rubricCriteria.map((item, itemIndex) => (
+                    itemIndex === index
+                      ? { ...item, performanceLevels: item.performanceLevels.map((entry, entryIndex) => (
+                        entryIndex === levelIndex ? { ...entry, description: event.target.value } : entry
+                      )) }
+                      : item
+                  )))}
+                />
+                {!disabled && <button type="button" className="text-link" onClick={() => onChange(rubricCriteria.map((item, itemIndex) => (
+                  itemIndex === index
+                    ? { ...item, performanceLevels: item.performanceLevels.filter((_, entryIndex) => entryIndex !== levelIndex) }
+                    : item
+                )))}>Remove level</button>}
+              </div>
+            ))}
+            {!disabled && (criterion.performanceLevels || []).length < 10 && (
+              <button type="button" className="text-link" onClick={() => onChange(rubricCriteria.map((item, itemIndex) => (
+                itemIndex === index
+                  ? { ...item, performanceLevels: [...(item.performanceLevels || []), createBlankPerformanceLevel()] }
+                  : item
+              )))}>Add competency descriptor</button>
+            )}
+          </div>
           {!disabled && (
             <button type="button" className="text-link" onClick={() => onChange(rubricCriteria.filter((_, itemIndex) => itemIndex !== index))}>
               Remove criterion
@@ -303,7 +374,7 @@ function RubricCriteriaEditor({ criteria, onChange, disabled = false }) {
   );
 }
 
-function CourseCurriculumEditor({ course, updateCourse, addModule, addUnit, addTopic, removeOutcomeLinks }) {
+function CourseCurriculumEditor({ course, classrooms = [], classroomError = '', updateCourse, addModule, addUnit, addTopic, removeOutcomeLinks }) {
   const updateUnit = (unitIndex, changes) => updateCourse(course.id, {
     units: course.units.map((unit, index) => index === unitIndex ? { ...unit, ...changes } : unit),
   });
@@ -321,10 +392,63 @@ function CourseCurriculumEditor({ course, updateCourse, addModule, addUnit, addT
     ...course.units.slice(0, unitIndex).flatMap((unit) => unit.modules),
     ...course.units[unitIndex].modules.slice(0, moduleIndex),
   ];
+  const selectedClassrooms = Array.isArray(course.classrooms) ? course.classrooms : [];
+  const availableClassrooms = classrooms.filter((classroom) => (
+    selectedClassrooms.includes(classroom.id)
+    || (course.grade == null || classroom.grade === Number(course.grade))
+      && (!course.learningArea || !classroom.learningAreas?.length || classroom.learningAreas.includes(course.learningArea))
+  ));
 
   return (
     <div className="course-curriculum-editor">
-      <strong>Units, modules &amp; topics</strong>
+      <strong>Curriculum source and version</strong>
+      <div className="course-curriculum-metadata">
+        {[
+          ['framework', 'Framework'],
+          ['authority', 'Curriculum authority'],
+          ['version', 'Design version'],
+          ['sourceReference', 'Source reference'],
+          ['sourceUrl', 'Source URL'],
+          ['license', 'Material license'],
+        ].map(([field, label]) => (
+          <label key={field}>{label}
+            <input
+              maxLength={field === 'sourceReference' ? 500 : field === 'sourceUrl' ? 2048 : field === 'license' ? 200 : 100}
+              type={field === 'sourceUrl' ? 'url' : 'text'}
+              value={course.curriculum?.[field] || (field === 'framework' ? 'CBC' : '')}
+              onChange={(event) => updateCourse(course.id, {
+                curriculum: { ...(course.curriculum || {}), [field]: event.target.value },
+              })}
+            />
+          </label>
+        ))}
+      </div>
+      <label className="course-demo-toggle">
+        <input
+          type="checkbox"
+          checked={Boolean(course.isDemo)}
+          onChange={(event) => updateCourse(course.id, { isDemo: event.target.checked })}
+        />
+        Mark this course as demo content (not approved curriculum material)
+      </label>
+      <label>Assigned school classes
+        <select
+          multiple
+          value={selectedClassrooms}
+          onChange={(event) => updateCourse(course.id, {
+            classrooms: [...event.target.selectedOptions].map((option) => option.value),
+          })}
+        >
+          {availableClassrooms.map((classroom) => (
+            <option key={classroom.id} value={classroom.id}>
+              {classroom.schoolName} · Grade {classroom.grade} {classroom.stream} · {classroom.academicYear}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!classrooms.length && <p className="course-workspace-empty">School staff must create and assign classes before this course can be limited to a school class.</p>}
+      {classroomError && <p className="course-storage-error" role="alert">{classroomError}</p>}
+      <strong>Units, modules &amp; structured topics</strong>
       {(course.units || []).map((unit, unitIndex) => (
         <section className="course-curriculum-unit" key={`${unit.title}-${unitIndex}`}>
           <label className="course-unit-title">
@@ -388,6 +512,24 @@ function CourseCurriculumEditor({ course, updateCourse, addModule, addUnit, addT
                 >
                   Remove
                 </button>
+                <label className="course-outcome-evidence">Assessment evidence for this outcome
+                  <select
+                    multiple
+                    value={(outcome.assessmentEvidence || []).map((item) => item.type)}
+                    onChange={(event) => {
+                      const selectedTypes = [...event.target.selectedOptions].map((option) => option.value);
+                      updateOutcome(unitIndex, outcomeIndex, {
+                        assessmentEvidence: selectedTypes.map((type) => ({
+                          id: `${outcome.id}-${type}`,
+                          type,
+                          description: evidenceTypeOptions.find(([value]) => value === type)?.[1] || type,
+                        })),
+                      });
+                    }}
+                  >
+                    {evidenceTypeOptions.map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                  </select>
+                </label>
               </div>
             ))}
             <button type="button" className="text-link" onClick={() => updateUnit(unitIndex, {
@@ -444,7 +586,7 @@ function CourseCurriculumEditor({ course, updateCourse, addModule, addUnit, addT
                               index === topicIndex
                                 ? item && typeof item === 'object'
                                   ? { ...item, title: event.target.value }
-                                  : event.target.value
+                                      : { ...item, title: event.target.value }
                                 : item
                             )),
                           })}
@@ -495,10 +637,14 @@ function InstructorDashboard() {
   const [activeCourseTab, setActiveCourseTab] = useState('overview');
   const [gradePages, setGradePages] = useState({});
   const [search, setSearch] = useState('');
-  const [courses, setCourses] = useState(() => readStoredArray(courseCatalogStorageKey, initialCourses).map(normalizeCourseHierarchy));
+  const [courses, setCourses] = useState(() => readStoredArray(courseCatalogStorageKey, initialCourses)
+    .filter(isCbcSubjectCourse)
+    .map(normalizeCourseHierarchy));
   const [courseSaveError, setCourseSaveError] = useState('');
   const [courseServerError, setCourseServerError] = useState('');
   const [courseCatalogSyncReady, setCourseCatalogSyncReady] = useState(false);
+  const [assignedClassrooms, setAssignedClassrooms] = useState([]);
+  const [classroomLoadError, setClassroomLoadError] = useState('');
   const [courseRosters, setCourseRosters] = useState({});
   const [courseRosterLoaded, setCourseRosterLoaded] = useState({});
   const [courseRosterError, setCourseRosterError] = useState('');
@@ -507,7 +653,9 @@ function InstructorDashboard() {
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseCategory, setNewCourseCategory] = useState('');
   const [newCourseGrade, setNewCourseGrade] = useState('');
+  const [newCourseSubject, setNewCourseSubject] = useState('');
   const [newCourseLearningArea, setNewCourseLearningArea] = useState('');
+  const [selectedCurriculumBand, setSelectedCurriculumBand] = useState(null);
   const [submissions, setSubmissions] = useState(initialSubmissions);
   const [submissionCourseFilter, setSubmissionCourseFilter] = useState('all');
   const [submissionCohortFilter, setSubmissionCohortFilter] = useState('all');
@@ -516,12 +664,12 @@ function InstructorDashboard() {
   const [submissionDateFilter, setSubmissionDateFilter] = useState('');
   const [selectedSubmission, setSelectedSubmission] = useState(null);
   const [contentItems, setContentItems] = useState([]);
-  const [contentCourse, setContentCourse] = useState(courses[0].id);
+  const [contentCourse, setContentCourse] = useState(courses[0]?.id || '');
   const [contentKind, setContentKind] = useState('Lesson notes');
   const [contentMessage, setContentMessage] = useState('');
   const [assessments, setAssessments] = useState([]);
   const [assessmentTitle, setAssessmentTitle] = useState('');
-  const [assessmentCourse, setAssessmentCourse] = useState(courses[0].id);
+  const [assessmentCourse, setAssessmentCourse] = useState(courses[0]?.id || '');
   const [assessmentType, setAssessmentType] = useState('Auto-graded quiz');
   const [assessmentTimeLimit, setAssessmentTimeLimit] = useState(30);
   const [assessmentMessage, setAssessmentMessage] = useState('');
@@ -547,12 +695,13 @@ function InstructorDashboard() {
   const [activityInstructions, setActivityInstructions] = useState('');
   const [activityDueDate, setActivityDueDate] = useState('');
   const [activityOutcomeIds, setActivityOutcomeIds] = useState([]);
+  const [activityEvidenceTypes, setActivityEvidenceTypes] = useState([]);
   const [activityRubricCriteria, setActivityRubricCriteria] = useState([]);
   const [activityQuizQuestions, setActivityQuizQuestions] = useState(() => [createBlankQuizQuestion()]);
   const [activityMessage, setActivityMessage] = useState('');
   const [liveSessions, setLiveSessions] = useState([]);
   const [sessionTitle, setSessionTitle] = useState('');
-  const [sessionCourse, setSessionCourse] = useState(courses[0].id);
+  const [sessionCourse, setSessionCourse] = useState(courses[0]?.id || '');
   const [sessionTime, setSessionTime] = useState('');
   const [sessionLink, setSessionLink] = useState('');
   const [sessionPlatform, setSessionPlatform] = useState('Zoom');
@@ -570,7 +719,7 @@ function InstructorDashboard() {
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [announcements, setAnnouncements] = useState([
     { id: 1, title: 'Welcome to the new learning term!', time: 'Sample · Posted Oct 10', audience: 'All learners', status: 'Sent' },
-    { id: 2, title: 'Remember to submit your weekly reflection.', time: 'Sample · Posted Oct 8', audience: 'Digital Skills learners', status: 'Sent' },
+    { id: 2, title: 'Remember to submit your weekly reflection.', time: 'Sample · Posted Oct 8', audience: 'CBC learners', status: 'Sent' },
   ]);
   const [profileSettings, setProfileSettings] = useState(() => {
     const settings = readStoredObject('instructor_dashboard_settings');
@@ -702,11 +851,31 @@ function InstructorDashboard() {
         label: `Unit ${unitIndex + 1}${unit.strand ? ` · ${unit.strand}` : ''}${unit.subStrand ? ` / ${unit.subStrand}` : ''}: ${outcome.description}`,
       }))
   ));
+  const selectedSchoolCompetencyLevels = assignedClassrooms.find((classroom) => (
+    (selectedCourse?.classrooms || []).includes(classroom.id)
+      && classroom.competencyLevels?.length
+  ))?.competencyLevels || [];
   const selectedAttendanceDates = useMemo(
     () => getAttendanceDates(attendanceDate, attendancePeriod),
     [attendanceDate, attendancePeriod],
   );
   const learnersPerGradePage = 2;
+  useEffect(() => {
+    let active = true;
+    if (!localStorage.getItem('jwt_token')) return () => { active = false; };
+    learningApi.get('/api/schools/classrooms')
+      .then(({ data }) => {
+        if (active) {
+          setAssignedClassrooms(Array.isArray(data.classrooms) ? data.classrooms : []);
+          setClassroomLoadError('');
+        }
+      })
+      .catch((error) => {
+        console.error('Could not load assigned school classes.', error);
+        if (active) setClassroomLoadError(getLearningApiError(error, 'Assigned school classes could not be loaded.'));
+      });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     if (!selectedCourseId) {
       setStudentPreviewActive(false);
@@ -754,7 +923,9 @@ function InstructorDashboard() {
   useEffect(() => {
     const syncCourseCatalog = (event) => {
       if (event.key === courseCatalogStorageKey) {
-        setCourses(readStoredArray(courseCatalogStorageKey, initialCourses).map(normalizeCourseHierarchy));
+        setCourses(readStoredArray(courseCatalogStorageKey, initialCourses)
+          .filter(isCbcSubjectCourse)
+          .map(normalizeCourseHierarchy));
       }
     };
     window.addEventListener('storage', syncCourseCatalog);
@@ -770,7 +941,7 @@ function InstructorDashboard() {
     learningApi.get('/api/learning/courses/mine')
       .then(({ data }) => {
         if (!active) return;
-        const remoteCourses = Array.isArray(data.courses) ? data.courses : [];
+        const remoteCourses = Array.isArray(data.courses) ? data.courses.filter(isCbcSubjectCourse) : [];
         setCourses((current) => {
           const localById = new Map(current.map((course) => [course.id, course]));
           const localByTitle = new Map(current.map((course) => [course.title.trim().toLowerCase(), course]));
@@ -804,7 +975,9 @@ function InstructorDashboard() {
     let active = true;
     const timer = window.setTimeout(async () => {
       try {
-        const { data } = await learningApi.put('/api/learning/courses/catalog', { courses });
+        const managedCourses = courses.filter((course) => course.isManagedByMe !== false);
+        if (!managedCourses.length) return;
+        const { data } = await learningApi.put('/api/learning/courses/catalog', { courses: managedCourses });
         if (!active) return;
         const syncedById = new Map((data.courses || []).map((course) => [course.id, course]));
         setCourses((current) => {
@@ -1049,6 +1222,10 @@ function InstructorDashboard() {
     }
     const rubricScores = selectedSubmission.rubricScores || [];
     const invalidRubricScore = rubricScores.some((rubricScore) => {
+      if (rubricScore.levelKey) {
+        const criterion = (selectedSubmission.rubricCriteria || []).find((item) => item.id === rubricScore.criterionId);
+        return !criterion?.performanceLevels?.some((level) => level.key === rubricScore.levelKey);
+      }
       if (rubricScore.score === '') return false;
       const criterion = (selectedSubmission.rubricCriteria || []).find((item) => item.id === rubricScore.criterionId);
       return !criterion
@@ -1061,19 +1238,17 @@ function InstructorDashboard() {
       return;
     }
     if (selectedSubmission.serverId && selectedCourse?.catalogId) {
-      if (score === '') {
-        setSelectedSubmission((current) => ({ ...current, gradeError: 'Enter a score before saving persisted feedback.' }));
-        return;
-      }
       learningApi.patch(
         `/api/learning/courses/${encodeURIComponent(selectedCourse.catalogId)}/submissions/${encodeURIComponent(selectedSubmission.serverId)}`,
         {
-          grade: score,
+          ...(score === '' ? {} : { grade: score }),
           feedback: selectedSubmission.feedback || '',
           status: 'graded',
           rubricScores: rubricScores
-            .filter((rubricScore) => rubricScore.score !== '')
-            .map((rubricScore) => ({ ...rubricScore, score: Number(rubricScore.score) })),
+            .filter((rubricScore) => rubricScore.levelKey || rubricScore.score !== '')
+            .map((rubricScore) => rubricScore.levelKey
+              ? { criterionId: rubricScore.criterionId, levelKey: rubricScore.levelKey }
+              : { criterionId: rubricScore.criterionId, score: Number(rubricScore.score) }),
         },
       )
         .then(({ data }) => {
@@ -1112,8 +1287,13 @@ function InstructorDashboard() {
   const createCourse = (event) => {
     event.preventDefault();
     const title = newCourseTitle.trim();
-    const category = newCourseCategory.trim();
+    const gradeBand = getCbcBandForGrade(newCourseGrade);
+    const category = newCourseCategory.trim() || (gradeBand ? `CBC · ${gradeBand.label}` : '');
     if (!title || !category) return;
+    if (newCourseSubject && (!gradeBand || !gradeBand.subjects.includes(newCourseSubject))) {
+      setCourseSaveError('Choose a grade that includes the selected CBC subject.');
+      return;
+    }
     const initials = title.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
     setCourses((current) => [{
       id: `course-${Date.now()}`,
@@ -1136,9 +1316,32 @@ function InstructorDashboard() {
     setNewCourseTitle('');
     setNewCourseCategory('');
     setNewCourseGrade('');
+    setNewCourseSubject('');
     setNewCourseLearningArea('');
+    setCourseSaveError('');
     setCourseStatusFilter('all');
     setCoursePage(1);
+  };
+
+  const deleteDraftCourse = async (course) => {
+    if (course.status !== 'draft') return;
+    if (!window.confirm(`Delete the draft "${course.title}"? This cannot be undone.`)) return;
+
+    setCourseSaveError('');
+    try {
+      if (course.catalogId && localStorage.getItem('jwt_token')) {
+        await learningApi.delete(`/api/learning/courses/${encodeURIComponent(course.catalogId)}`);
+      }
+      setCourses((current) => current.filter((item) => item.id !== course.id));
+      if (selectedCourseId === course.id) {
+        setSelectedCourseId(null);
+        setActiveCourseTab('overview');
+        setActiveNav('My courses');
+      }
+    } catch (error) {
+      console.error('Could not delete instructor course draft.', error);
+      setCourseSaveError(getLearningApiError(error, 'Draft could not be deleted.'));
+    }
   };
 
   const openCourseManagement = (courseId) => {
@@ -1279,7 +1482,9 @@ function InstructorDashboard() {
             ? {
               ...unit,
               modules: unit.modules.map((module, itemIndex) => (
-                itemIndex === moduleIndex ? { ...module, topics: [...module.topics, title] } : module
+                itemIndex === moduleIndex
+                  ? { ...module, topics: [...module.topics, { title, type: 'lesson', content: '', contentUrl: '', downloadable: false }] }
+                  : module
               )),
             }
             : unit)),
@@ -1433,6 +1638,7 @@ function InstructorDashboard() {
       instructions,
       dueDate: activityDueDate,
       learningOutcomeIds: activityOutcomeIds,
+      evidenceTypes: activityEvidenceTypes,
       rubricCriteria: ['Assignment', 'Practical Task'].includes(activityType) ? activityRubricCriteria : [],
       quizQuestions,
       status: 'Draft',
@@ -1446,6 +1652,7 @@ function InstructorDashboard() {
     setActivityInstructions('');
     setActivityDueDate('');
     setActivityOutcomeIds([]);
+    setActivityEvidenceTypes([]);
     setActivityRubricCriteria([]);
     setActivityQuizQuestions(activityType === 'Quiz' ? [createBlankQuizQuestion()] : []);
     setActivityMessage('Activity saved as a draft. Publish it when learners should see it.');
@@ -1752,12 +1959,14 @@ function InstructorDashboard() {
         </header>
 
         <div className="instructor-content">
+          <p className="instructor-data-note" role="note">Courses and analytics marked Demo are sample data for preview only. Replace them with school-approved, appropriately licensed curriculum resources before learners use this workspace.</p>
           {selectedCourse ? (
             <section className="course-workspace" aria-labelledby="course-workspace-title">
               <div className="course-workspace-heading">
                 <div>
                   <p className="instructor-eyebrow">{selectedCourse.category} · COURSE MANAGEMENT</p>
                   <h1 id="course-workspace-title">{selectedCourse.title}</h1>
+                  {selectedCourse.isDemo && <strong className="course-demo-label">DEMO DATA · Replace before assigning to learners</strong>}
                   <p>{selectedCourse.learners} learners · {selectedCourse.lessons} lessons · {selectedCourse.completion}% completion</p>
                 </div>
                 <div className="course-workspace-actions">
@@ -1801,7 +2010,7 @@ function InstructorDashboard() {
                             <div className="student-preview-module" key={`${module.title}-${moduleIndex}`}>
                               <strong>{module.title}</strong>
                               {module.topics.length > 0 && (
-                                <ul>{module.topics.map((topic, topicIndex) => <li key={`${topic}-${topicIndex}`}>{topic}</li>)}</ul>
+                                                <ul>{module.topics.map((topic, topicIndex) => <li key={`${topic.title}-${topicIndex}`}>{topic.title}</li>)}</ul>
                               )}
                             </div>
                           ))}
@@ -1901,7 +2110,7 @@ function InstructorDashboard() {
               <nav className="course-workspace-tabs" aria-label="Course management sections">
                 {[
                   ['overview', 'Overview'],
-                  ['curriculum', 'Content'],
+                  ...(selectedCourse.isManagedByMe === false ? [] : [['curriculum', 'Content']]),
                   ['activities', 'Activities'],
                   ['classlist', 'Classlist'],
                   ['communication', 'Communication'],
@@ -1971,6 +2180,8 @@ function InstructorDashboard() {
                     <div className="course-workspace-panel-heading"><div><h2>Curriculum &amp; materials</h2><p>Organize modules, units, and topics learners see in this course</p></div></div>
                     <CourseCurriculumEditor
                       course={selectedCourse}
+                      classrooms={assignedClassrooms}
+                      classroomError={classroomLoadError}
                       updateCourse={updateCourse}
                       addModule={addModule}
                       addUnit={addUnit}
@@ -2031,8 +2242,17 @@ function InstructorDashboard() {
                         onChange={setActivityOutcomeIds}
                         label="Learning outcomes evidenced by this activity"
                       />
+                      <label>Evidence learners may submit
+                        <select
+                          multiple
+                          value={activityEvidenceTypes}
+                          onChange={(event) => setActivityEvidenceTypes([...event.target.selectedOptions].map((option) => option.value))}
+                        >
+                          {evidenceTypeOptions.map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                        </select>
+                      </label>
                       {['Assignment', 'Practical Task'].includes(activityType) && (
-                        <RubricCriteriaEditor criteria={activityRubricCriteria} onChange={setActivityRubricCriteria} />
+                        <RubricCriteriaEditor criteria={activityRubricCriteria} performanceLevels={selectedSchoolCompetencyLevels} onChange={setActivityRubricCriteria} />
                       )}
                       <label>Due date (optional)
                         <input type="date" value={activityDueDate} onChange={(event) => setActivityDueDate(event.target.value)} />
@@ -2109,9 +2329,21 @@ function InstructorDashboard() {
                             onChange={(learningOutcomeIds) => updateCourseActivity(selectedCourse.id, activity.id, { learningOutcomeIds })}
                             label="Learning outcomes evidenced by this activity"
                           />
+                          <label>Evidence learners may submit
+                            <select
+                              multiple
+                              value={activity.evidenceTypes || []}
+                              onChange={(event) => updateCourseActivity(selectedCourse.id, activity.id, {
+                                evidenceTypes: [...event.target.selectedOptions].map((option) => option.value),
+                              })}
+                            >
+                              {evidenceTypeOptions.map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                            </select>
+                          </label>
                           {['Assignment', 'Practical Task'].includes(activity.type) && (
                             <RubricCriteriaEditor
                               criteria={activity.rubricCriteria}
+                              performanceLevels={selectedSchoolCompetencyLevels}
                               onChange={(rubricCriteria) => updateCourseActivity(selectedCourse.id, activity.id, { rubricCriteria })}
                             />
                           )}
@@ -2543,9 +2775,9 @@ function InstructorDashboard() {
           <section className="instructor-main-grid" style={{ ...visibleWhen('overview', 'my-courses', 'schedule'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="instructor-panel instructor-courses-panel" id="my-courses" style={visibleWhen('overview', 'my-courses')}>
               <div className="instructor-panel-heading instructor-courses-heading">
-                <div><h2>My courses</h2><p>Assigned subjects, course progress, and teaching materials</p></div>
+                <div><h2>My CBC courses</h2><p>Manage CBC subject courses, teaching materials, and progress</p></div>
                 <div className="instructor-course-tools">
-                  <label className="instructor-course-search"><Icon name="search" size={16} /><input aria-label="Search my courses" placeholder="Find a course" value={search} onChange={(event) => { setSearch(event.target.value); setCoursePage(1); }} /></label>
+                  <label className="instructor-course-search"><Icon name="search" size={16} /><input aria-label="Search my CBC courses" placeholder="Find a CBC course" value={search} onChange={(event) => { setSearch(event.target.value); setCoursePage(1); }} /></label>
                   <label className="instructor-course-filter">Status
                     <select aria-label="Filter courses by status" value={courseStatusFilter} onChange={(event) => { setCourseStatusFilter(event.target.value); setCoursePage(1); }}>
                       <option value="all">All courses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option>
@@ -2553,12 +2785,86 @@ function InstructorDashboard() {
                   </label>
                 </div>
               </div>
+              <section className="instructor-cbc-catalog" aria-label="CBC subject catalog">
+                <div className="instructor-cbc-heading">
+                  <div><h3>Kenya CBC subjects</h3><p>Choose a grade band to select a subject for a course draft.</p></div>
+                  {selectedCurriculumBand && <button type="button" className="text-link" onClick={() => setSelectedCurriculumBand(null)}>All grade bands</button>}
+                </div>
+                {selectedCurriculumBand ? (
+                  <div className="instructor-cbc-subject-grid" aria-label={`${selectedCurriculumBand.label} subjects`}>
+                    {selectedCurriculumBand.subjects.map((subject) => (
+                      <button
+                        type="button"
+                        className="instructor-cbc-subject-card"
+                        key={subject}
+                        onClick={() => {
+                          const grade = selectedCurriculumBand.grades.includes(Number(newCourseGrade)) ? newCourseGrade : '';
+                          setNewCourseGrade(grade);
+                          setNewCourseSubject(subject);
+                          setNewCourseTitle(grade ? `${subject} - Grade ${grade}` : subject);
+                          setNewCourseLearningArea(subject);
+                          setNewCourseCategory(`CBC · ${selectedCurriculumBand.label}`);
+                        }}
+                      >
+                        <strong>{subject}</strong>
+                        <small>{selectedCurriculumBand.gradeRange}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="instructor-cbc-band-grid" aria-label="CBC grade bands">
+                    {cbcLearningBands.map((band) => (
+                      <button type="button" className="instructor-cbc-band-card" key={band.id} onClick={() => setSelectedCurriculumBand(band)}>
+                        <strong>{band.label}</strong>
+                        <small>{band.gradeRange} · {band.subjects.length} subjects</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
               <form className="instructor-create-course" onSubmit={createCourse}>
                 <input aria-label="New course title" value={newCourseTitle} onChange={(event) => setNewCourseTitle(event.target.value)} placeholder="New course title" required />
-                <input aria-label="New course category" value={newCourseCategory} onChange={(event) => setNewCourseCategory(event.target.value)} placeholder="Category" required />
-                <select aria-label="New course CBC grade" value={newCourseGrade} onChange={(event) => setNewCourseGrade(event.target.value)}>
+                <input aria-label="New course category" value={newCourseCategory} onChange={(event) => setNewCourseCategory(event.target.value)} placeholder="Category (optional for CBC)" />
+                <select aria-label="New course CBC grade" value={newCourseGrade} required={Boolean(newCourseSubject)} onChange={(event) => {
+                  const grade = event.target.value;
+                  const band = getCbcBandForGrade(grade);
+                  if (newCourseSubject && !band?.subjects.includes(newCourseSubject)) {
+                    setNewCourseSubject('');
+                    setNewCourseTitle('');
+                    setNewCourseLearningArea('');
+                    setNewCourseCategory('');
+                  } else if (newCourseSubject && grade && band) {
+                    setNewCourseTitle(`${newCourseSubject} - Grade ${grade}`);
+                    setNewCourseCategory(`CBC · ${band.label}`);
+                  }
+                  setNewCourseGrade(grade);
+                }}>
                   <option value="">Not a grade-specific course</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((grade) => <option key={grade} value={grade}>Grade {grade}</option>)}
+                </select>
+                <select
+                  aria-label="CBC subject"
+                  value={newCourseSubject}
+                  disabled={!newCourseGrade}
+                  onChange={(event) => {
+                    const subject = event.target.value;
+                    const band = getCbcBandForGrade(newCourseGrade);
+                    setNewCourseSubject(subject);
+                    setNewCourseTitle(subject ? `${subject} - Grade ${newCourseGrade}` : '');
+                    setNewCourseLearningArea(subject);
+                    setNewCourseCategory(subject && band ? `CBC · ${band.label}` : '');
+                  }}
+                >
+                  <option value="">Choose a CBC subject</option>
+                  {cbcLearningBands.map((band) => (
+                    <optgroup key={band.id} label={`${band.label} (${band.gradeRange})`}>
+                      {band.subjects.map((subject) => (
+                        <option key={`${band.id}-${subject}`} value={subject} disabled={!getCbcBandForGrade(newCourseGrade)?.subjects.includes(subject)}>
+                          {subject}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
                 <input
                   aria-label="New course learning area"
@@ -2576,12 +2882,17 @@ function InstructorDashboard() {
                   <article className="instructor-course-card" key={course.id}>
                     <div className={`instructor-course-cover cover-${course.color}`}>{course.initials}</div>
                     <div className="instructor-course-details">
-                      <span className="instructor-course-category">Assigned subject · {course.category} <span className={`course-status status-${course.status}`}>{course.status}</span></span>
+                      <span className="instructor-course-category">Assigned subject · {course.learningArea || course.category}{course.grade ? ` · Grade ${course.grade}` : ''} <span className={`course-status status-${course.status}`}>{course.status}</span></span>
                       <h3><button className="course-title-open" type="button" onClick={() => openCourseManagement(course.id)}>{course.title}</button></h3>
                       <div className="instructor-course-meta"><span><Icon name="users" size={14} />{course.learners} learners</span><span><Icon name="book" size={14} />{course.lessons} lessons</span></div>
                       <div className="instructor-progress-line"><span>Course completion</span><strong>{course.completion}%</strong></div>
                       <div className="instructor-progress-track"><span style={{ width: `${course.completion}%` }} /></div>
                       <small className="instructor-course-updated">{course.updated}</small>
+                      {course.status === 'draft' && (
+                        <button className="instructor-delete-draft" type="button" onClick={() => deleteDraftCourse(course)}>
+                          Delete draft
+                        </button>
+                      )}
                       <div className="instructor-resource-access" aria-label={`Teaching resources for ${course.title}`}>
                         <span className="instructor-resource-heading">Quick access <small>Resource links not connected</small></span>
                         <div className="instructor-resource-links">
@@ -2614,14 +2925,18 @@ function InstructorDashboard() {
                             <input type="number" min="0" placeholder="No limit" value={course.enrollmentLimit} onChange={(event) => updateCourse(course.id, { enrollmentLimit: event.target.value })} />
                           </label>
                         </div>
-                        <CourseCurriculumEditor course={course} updateCourse={updateCourse} addModule={addModule} addUnit={addUnit} addTopic={addTopic} />
+                        <CourseCurriculumEditor course={course} classrooms={assignedClassrooms} classroomError={classroomLoadError} updateCourse={updateCourse} addModule={addModule} addUnit={addUnit} addTopic={addTopic} />
                         <p className="course-local-note">Changes are saved in this browser and shared with students when the course is public and published. Server-wide course management is not connected.</p>
                       </details>
                     </div>
                     <button className="instructor-course-action" type="button" onClick={() => openCourseManagement(course.id)} aria-label={`Open course management for ${course.title}`} title="Manage course"><Icon name="arrow" size={17} /></button>
                   </article>
                 ))}
-                {filteredCourses.length === 0 && <p className="instructor-empty-state">No courses match “{search}”. Try another search.</p>}
+                {filteredCourses.length === 0 && (
+                  <p className="instructor-empty-state">
+                    {search ? `No CBC courses match “${search}”. Try another search.` : 'No CBC course drafts yet. Choose a subject above to create one.'}
+                  </p>
+                )}
               </div>
               {filteredCourses.length > coursesPerPage && (
                 <div className="course-pagination">
@@ -3230,24 +3545,44 @@ function InstructorDashboard() {
                     const rubricScore = selectedSubmission.rubricScores.find((item) => item.criterionId === criterion.id);
                     return (
                       <label key={criterion.id}>
-                        {criterion.label} · {criterion.maxScore} points
+                        {criterion.label}{criterion.performanceLevels?.length ? ' · competency level' : ` · ${criterion.maxScore} points`}
                         {criterion.description && <small>{criterion.description}</small>}
-                        <input
-                          type="number"
-                          min="0"
-                          max={criterion.maxScore}
-                          step="1"
-                          value={rubricScore?.score ?? ''}
-                          disabled={selectedSubmission.readOnly}
-                          onChange={(event) => setSelectedSubmission((current) => ({
-                            ...current,
-                            rubricScores: [
-                              ...(current.rubricScores || []).filter((item) => item.criterionId !== criterion.id),
-                              { criterionId: criterion.id, score: event.target.value },
-                            ],
-                            gradeError: '',
-                          }))}
-                        />
+                        {criterion.performanceLevels?.length ? (
+                          <select
+                            value={rubricScore?.levelKey || ''}
+                            disabled={selectedSubmission.readOnly}
+                            onChange={(event) => setSelectedSubmission((current) => ({
+                              ...current,
+                              rubricScores: [
+                                ...(current.rubricScores || []).filter((item) => item.criterionId !== criterion.id),
+                                ...(event.target.value ? [{ criterionId: criterion.id, levelKey: event.target.value }] : []),
+                              ],
+                              gradeError: '',
+                            }))}
+                          >
+                            <option value="">Not assessed</option>
+                            {criterion.performanceLevels.map((level) => <option key={level.key} value={level.key}>{level.label}</option>)}
+                          </select>
+                        ) : (
+                          <input
+                            type="number"
+                            min="0"
+                            max={criterion.maxScore}
+                            step="1"
+                            value={rubricScore?.score ?? ''}
+                            disabled={selectedSubmission.readOnly}
+                            onChange={(event) => setSelectedSubmission((current) => ({
+                              ...current,
+                              rubricScores: [
+                                ...(current.rubricScores || []).filter((item) => item.criterionId !== criterion.id),
+                                { criterionId: criterion.id, score: event.target.value },
+                              ],
+                              gradeError: '',
+                            }))}
+                          />
+                        )}
+                        {rubricScore?.levelKey && criterion.performanceLevels?.find((level) => level.key === rubricScore.levelKey)?.description
+                          && <small>{criterion.performanceLevels.find((level) => level.key === rubricScore.levelKey).description}</small>}
                       </label>
                     );
                   }) : <p>No custom rubric is configured for this activity.</p>}
@@ -3255,7 +3590,7 @@ function InstructorDashboard() {
               </div>
               <div className="submission-review-scoring">
                 <h3>Score &amp; feedback</h3>
-                <label className="feedback-label" htmlFor="instructor-score">Overall score (%)</label>
+                <label className="feedback-label" htmlFor="instructor-score">Overall score (%) · optional</label>
                 <input id="instructor-score" type="number" min="0" max="100" value={selectedSubmission.score} disabled={selectedSubmission.readOnly} onChange={(event) => setSelectedSubmission((current) => ({ ...current, score: event.target.value, gradeError: '' }))} style={{ width: 110, minHeight: 34, padding: '0 9px', border: '1px solid #e9ebf1', borderRadius: 7, color: '#46516a' }} />
                 {selectedSubmission.gradeError && <p role="alert" style={{ margin: '5px 0 0', color: '#b14e4e', fontSize: 9 }}>{selectedSubmission.gradeError}</p>}
                 <label className="feedback-label" htmlFor="instructor-feedback">Feedback notes</label>

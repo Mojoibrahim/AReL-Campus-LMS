@@ -1,0 +1,229 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const School = require('../models/School');
+const Classroom = require('../models/Classroom');
+const User = require('../models/User');
+const { protect, authorize } = require('../middlewares/authMiddleware');
+
+const router = express.Router();
+router.use(protect);
+
+const validIdList = values => Array.isArray(values)
+    && values.length <= 500
+    && values.every(value => mongoose.isValidObjectId(value))
+    && new Set(values.map(String)).size === values.length;
+
+const detachLearnersFromOtherClasses = async (learnerIds, currentClassroomId) => {
+    if (!learnerIds.length) return;
+    const previousClasses = await Classroom.find({
+        _id: { $ne: currentClassroomId },
+        learners: { $in: learnerIds }
+    }).select('_id');
+    if (previousClasses.length) {
+        await Classroom.updateMany(
+            { _id: { $in: previousClasses.map(classroom => classroom._id) } },
+            { $pull: { learners: { $in: learnerIds } } }
+        );
+    }
+};
+
+const serializeClassroom = (classroom, includeAssignments = false) => ({
+    id: String(classroom._id),
+    schoolId: String(classroom.school._id || classroom.school),
+    schoolName: classroom.school.name || '',
+    academicYear: classroom.academicYear,
+    grade: classroom.grade,
+    stream: classroom.stream,
+    learningAreas: classroom.learningAreas || [],
+    competencyLevels: classroom.school?.competencyLevels || [],
+    ...(includeAssignments ? {
+        teacherIds: (classroom.teachers || []).map(String),
+        learnerIds: (classroom.learners || []).map(String)
+    } : {}),
+    learnerCount: (classroom.learners || []).length
+});
+
+router.get('/schools', authorize('admin'), async (_req, res) => {
+    try {
+        const schools = await School.find().sort({ name: 1 }).select('name code academicYears activeAcademicYear competencyLevels');
+        return res.status(200).json({ schools: schools.map(school => ({
+            id: String(school._id),
+            name: school.name,
+            code: school.code,
+            academicYears: school.academicYears,
+            activeAcademicYear: school.activeAcademicYear,
+            competencyLevels: school.competencyLevels || []
+        })) });
+    } catch (error) {
+        console.error('Failed to fetch schools:', error);
+        return res.status(500).json({ message: 'Could not fetch schools' });
+    }
+});
+
+router.put('/schools/:schoolId/competency-levels', authorize('admin'), async (req, res) => {
+    const levels = req.body?.competencyLevels;
+    if (
+        !mongoose.isValidObjectId(req.params.schoolId)
+        || !Array.isArray(levels)
+        || levels.length > 10
+        || levels.some(level => (
+            !level
+            || typeof level.key !== 'string'
+            || !/^[A-Za-z0-9_-]{1,60}$/.test(level.key)
+            || typeof level.label !== 'string'
+            || !level.label.trim()
+            || level.label.length > 100
+            || (level.description !== undefined && (typeof level.description !== 'string' || level.description.length > 1000))
+        ))
+        || new Set(levels.map(level => level.key)).size !== levels.length
+    ) {
+        return res.status(400).json({ message: 'Provide up to 10 competency descriptors with unique keys and labels' });
+    }
+
+    try {
+        const school = await School.findByIdAndUpdate(
+            req.params.schoolId,
+            { $set: { competencyLevels: levels.map(level => ({
+                key: level.key,
+                label: level.label.trim(),
+                description: typeof level.description === 'string' ? level.description.trim() : ''
+            })) } },
+            { new: true, runValidators: true }
+        );
+        if (!school) return res.status(404).json({ message: 'School not found' });
+        return res.status(200).json({ competencyLevels: school.competencyLevels });
+    } catch (error) {
+        console.error('Failed to save school competency descriptors:', error);
+        return res.status(500).json({ message: 'Could not save school competency descriptors' });
+    }
+});
+
+router.post('/schools', authorize('admin'), async (req, res) => {
+    const { name, code, academicYears = [], activeAcademicYear = '' } = req.body || {};
+    if (
+        typeof name !== 'string' || !name.trim() || name.trim().length > 160
+        || typeof code !== 'string' || !/^[A-Za-z0-9_-]{2,40}$/.test(code.trim())
+        || !Array.isArray(academicYears) || academicYears.length > 20
+        || academicYears.some(year => typeof year !== 'string' || !year.trim() || year.trim().length > 30)
+        || typeof activeAcademicYear !== 'string' || activeAcademicYear.length > 30
+    ) {
+        return res.status(400).json({ message: 'Provide a school name, unique school code, and valid academic years' });
+    }
+
+    try {
+        const years = [...new Set(academicYears.map(year => year.trim()))];
+        if (activeAcademicYear && !years.includes(activeAcademicYear.trim())) years.push(activeAcademicYear.trim());
+        const school = await School.create({
+            name: name.trim(),
+            code: code.trim(),
+            academicYears: years,
+            activeAcademicYear: activeAcademicYear.trim()
+        });
+        return res.status(201).json({ school: { id: String(school._id), name: school.name, code: school.code, academicYears: school.academicYears, activeAcademicYear: school.activeAcademicYear } });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'A school with this code already exists' });
+        console.error('Failed to create school:', error);
+        return res.status(500).json({ message: 'Could not create school' });
+    }
+});
+
+router.get('/classrooms', authorize('admin', 'instructor', 'student'), async (req, res) => {
+    try {
+        const filter = req.user.role === 'instructor'
+            ? { teachers: req.user._id }
+            : req.user.role === 'student' ? { learners: req.user._id } : {};
+        const classrooms = await Classroom.find(filter).populate('school', 'name competencyLevels').sort({ grade: 1, stream: 1 });
+        return res.status(200).json({ classrooms: classrooms.map(classroom => serializeClassroom(classroom, req.user.role === 'admin')) });
+    } catch (error) {
+        console.error('Failed to fetch assigned classrooms:', error);
+        return res.status(500).json({ message: 'Could not fetch assigned classrooms' });
+    }
+});
+
+router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res) => {
+    const { academicYear, grade, stream, learningAreas = [], teachers = [], learners = [] } = req.body || {};
+    if (
+        !mongoose.isValidObjectId(req.params.schoolId)
+        || typeof academicYear !== 'string' || !academicYear.trim() || academicYear.trim().length > 30
+        || !Number.isInteger(grade) || grade < 1 || grade > 9
+        || typeof stream !== 'string' || !stream.trim() || stream.trim().length > 60
+        || !Array.isArray(learningAreas) || learningAreas.length > 30
+        || learningAreas.some(area => typeof area !== 'string' || !area.trim() || area.trim().length > 120)
+        || !validIdList(teachers) || !validIdList(learners)
+    ) {
+        return res.status(400).json({ message: 'Provide a valid school year, grade, stream, learning areas, and user assignments' });
+    }
+
+    try {
+        const school = await School.findById(req.params.schoolId);
+        if (!school) return res.status(404).json({ message: 'School not found' });
+        if (school.academicYears.length && !school.academicYears.includes(academicYear.trim())) {
+            return res.status(400).json({ message: 'Academic year is not configured for this school' });
+        }
+        const [teacherUsers, learnerUsers] = await Promise.all([
+            User.find({ _id: { $in: teachers }, role: 'instructor' }).select('_id'),
+            User.find({ _id: { $in: learners }, role: 'student' }).select('_id')
+        ]);
+        if (teacherUsers.length !== teachers.length || learnerUsers.length !== learners.length) {
+            return res.status(400).json({ message: 'Assignments must reference existing instructors and learners' });
+        }
+        const classroom = await Classroom.create({
+            school: school._id,
+            academicYear: academicYear.trim(),
+            grade,
+            stream: stream.trim(),
+            learningAreas: [...new Set(learningAreas.map(area => area.trim()))],
+            teachers,
+            learners
+        });
+        await detachLearnersFromOtherClasses(learners, classroom._id);
+        await User.updateMany(
+            { _id: { $in: learners } },
+            { $set: { school: school._id, academicYear: classroom.academicYear, grade, classroom: classroom._id, className: `Grade ${grade} ${classroom.stream}` } }
+        );
+        await classroom.populate('school', 'name competencyLevels');
+        return res.status(201).json({ classroom: serializeClassroom(classroom, true) });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'This grade and stream already exists for the academic year' });
+        console.error('Failed to create classroom:', error);
+        return res.status(500).json({ message: 'Could not create classroom' });
+    }
+});
+
+router.put('/classrooms/:classroomId/assignments', authorize('admin'), async (req, res) => {
+    const { teachers, learners } = req.body || {};
+    if (!mongoose.isValidObjectId(req.params.classroomId) || !validIdList(teachers) || !validIdList(learners)) {
+        return res.status(400).json({ message: 'Provide valid instructor and learner assignment lists' });
+    }
+
+    try {
+        const classroom = await Classroom.findById(req.params.classroomId);
+        if (!classroom) return res.status(404).json({ message: 'Classroom not found' });
+        const [teacherUsers, learnerUsers] = await Promise.all([
+            User.find({ _id: { $in: teachers }, role: 'instructor' }).select('_id'),
+            User.find({ _id: { $in: learners }, role: 'student' }).select('_id')
+        ]);
+        if (teacherUsers.length !== teachers.length || learnerUsers.length !== learners.length) {
+            return res.status(400).json({ message: 'Assignments must reference existing instructors and learners' });
+        }
+        await detachLearnersFromOtherClasses(learners, classroom._id);
+        await User.updateMany(
+            { classroom: classroom._id, _id: { $nin: learners } },
+            { $set: { school: null, academicYear: '', grade: null, classroom: null, className: '' } }
+        );
+        await User.updateMany(
+            { _id: { $in: learners } },
+            { $set: { school: classroom.school, academicYear: classroom.academicYear, grade: classroom.grade, classroom: classroom._id, className: `Grade ${classroom.grade} ${classroom.stream}` } }
+        );
+        classroom.teachers = teachers;
+        classroom.learners = learners;
+        await classroom.save();
+        await classroom.populate('school', 'name competencyLevels');
+        return res.status(200).json({ classroom: serializeClassroom(classroom, true) });
+    } catch (error) {
+        console.error('Failed to update classroom assignments:', error);
+        return res.status(500).json({ message: 'Could not update classroom assignments' });
+    }
+});
+
+module.exports = router;

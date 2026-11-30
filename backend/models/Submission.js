@@ -41,6 +41,7 @@ const submissionSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
+    clientSubmissionId: { type: String, trim: true, maxlength: 100 },
     assignmentTitle: {
         type: String,
         required: true,
@@ -55,6 +56,11 @@ const submissionSchema = new mongoose.Schema({
         trim: true,
         maxlength: 20000,
         default: ''
+    },
+    evidenceType: {
+        type: String,
+        enum: ['written', 'quiz', 'practical', 'project', 'oral', 'audio', 'observation', 'reflection', 'portfolio', 'photo', 'video'],
+        default: 'written'
     },
     file: {
         type: submissionFileSchema,
@@ -111,5 +117,9 @@ submissionSchema.index({ student: 1, course: 1 });
 submissionSchema.index({ course: 1, status: 1 });
 submissionSchema.index({ activity: 1, student: 1, submittedAt: -1 });
 submissionSchema.index({ course: 1, isPreview: 1, status: 1 });
+submissionSchema.index(
+    { student: 1, activity: 1, clientSubmissionId: 1 },
+    { unique: true, partialFilterExpression: { clientSubmissionId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.model('Submission', submissionSchema, 'Submissions');

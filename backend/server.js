@@ -12,6 +12,7 @@ require('dotenv').config();
 const mpesaRoutes = require('./routes/mpesaRoutes'); 
 const authRoutes = require('./routes/authRoutes');
 const learningRoutes = require('./routes/learningRoutes');
+const schoolRoutes = require('./routes/schoolRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -120,6 +121,7 @@ const openrouter = new OpenAI({
 app.use('/api/mpesa', mpesaRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/learning', learningRoutes);
+app.use('/api/schools', schoolRoutes);
 
 app.get('/auth/google', (req, res, next) => {
     if (!googleClientId || !googleClientSecret) {
@@ -195,8 +197,68 @@ app.get('/', (req, res) => {
 });
 
 // Database Connection
-mongoose.connect(process.env.MONGO_URI)
-    .then(() => console.log('MongoDB Connected to learning-management-system database'))
-    .catch(err => console.log(err));
+const migrateLegacyCourseTopics = async () => {
+    const courses = mongoose.connection.db.collection('Courses');
+    const cursor = courses.find({ units: { $type: 'array' } }, { projection: { units: 1 } });
+    let migratedCount = 0;
+    const isNormalizedTopic = topic => (
+        topic
+        && typeof topic === 'object'
+        && !Array.isArray(topic)
+        && typeof topic.title === 'string'
+        && topic.title.trim()
+        && ['lesson', 'reading', 'video', 'audio', 'activity', 'download'].includes(topic.type)
+        && typeof topic.content === 'string'
+        && typeof topic.contentUrl === 'string'
+        && typeof topic.language === 'string'
+        && (topic.estimatedMinutes === null || Number.isInteger(topic.estimatedMinutes))
+        && typeof topic.downloadable === 'boolean'
+    );
+    for await (const course of cursor) {
+        const needsMigration = (course.units || []).some(unit => (
+            !Array.isArray(unit.modules)
+            || unit.modules.some(module => (
+                !Array.isArray(module.topics)
+                || module.topics.some(topic => !isNormalizedTopic(topic))
+            ))
+        ));
+        if (!needsMigration) continue;
 
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+        const units = (course.units || []).map(unit => ({
+            ...unit,
+            modules: (Array.isArray(unit.modules) ? unit.modules : []).map(module => ({
+                ...module,
+                topics: (Array.isArray(module.topics) ? module.topics : []).map((topic, index) => {
+                    const value = typeof topic === 'string'
+                        ? { title: topic }
+                        : topic && typeof topic === 'object' && !Array.isArray(topic) ? topic : {};
+                    return {
+                        title: typeof value.title === 'string' && value.title.trim()
+                            ? value.title.trim()
+                            : typeof value.name === 'string' && value.name.trim() ? value.name.trim() : `Topic ${index + 1}`,
+                        type: ['lesson', 'reading', 'video', 'audio', 'activity', 'download'].includes(value.type) ? value.type : 'lesson',
+                        content: [value.content, value.description, value.text].find(item => typeof item === 'string') || '',
+                        contentUrl: typeof value.contentUrl === 'string' ? value.contentUrl : typeof value.resourceUrl === 'string' ? value.resourceUrl : '',
+                        language: typeof value.language === 'string' ? value.language : '',
+                        estimatedMinutes: Number.isInteger(value.estimatedMinutes) ? value.estimatedMinutes : null,
+                        downloadable: Boolean(value.downloadable)
+                    };
+                })
+            }))
+        }));
+        await courses.updateOne({ _id: course._id }, { $set: { units } });
+        migratedCount += 1;
+    }
+    if (migratedCount) console.log(`Normalized course topics for ${migratedCount} existing courses`);
+};
+
+mongoose.connect(process.env.MONGO_URI)
+    .then(async () => {
+        console.log('MongoDB Connected to learning-management-system database');
+        await migrateLegacyCourseTopics();
+        app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+    })
+    .catch(error => {
+        console.error('Could not connect to MongoDB or migrate existing course topics:', error);
+        process.exitCode = 1;
+    });

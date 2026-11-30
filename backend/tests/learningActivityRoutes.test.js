@@ -8,7 +8,11 @@ const express = require('express');
 const routeFilename = path.resolve(__dirname, '../routes/learningRoutes.js');
 const courseId = new mongoose.Types.ObjectId();
 const instructorId = new mongoose.Types.ObjectId();
+const assignedInstructorId = new mongoose.Types.ObjectId();
+const assignedCourseOwnerId = new mongoose.Types.ObjectId();
 const studentId = new mongoose.Types.ObjectId();
+const classroomId = new mongoose.Types.ObjectId();
+const schoolId = new mongoose.Types.ObjectId();
 const activityId = new mongoose.Types.ObjectId();
 const assignmentActivityId = new mongoose.Types.ObjectId();
 const practicalActivityId = new mongoose.Types.ObjectId();
@@ -17,10 +21,13 @@ const questionId = new mongoose.Types.ObjectId();
 const correctOptionId = new mongoose.Types.ObjectId();
 const wrongOptionId = new mongoose.Types.ObjectId();
 let isEnrolled = true;
+let hasCourseActivity = false;
+let hasAttendanceRecord = false;
 const savedAttempts = [];
 const savedSubmissions = [];
 const savedPosts = [];
 const savedCourseActivities = [];
+const deletedCourseIds = [];
 const queryFor = records => ({
     populate() { return this; },
     sort: async () => records,
@@ -30,12 +37,42 @@ const queryFor = records => ({
 const course = {
     _id: courseId,
     instructor: instructorId,
+    catalogId: 'owner:owned-course',
+    title: 'Owned instructor course',
+    description: 'A course owned by the instructor',
+    category: 'Learning Area',
+    status: 'draft',
     units: [{
         specificLearningOutcomes: [{
             id: 'outcome-conversation-1',
             description: 'Participate in a conversation'
         }]
     }]
+};
+const assignedCourse = {
+    _id: new mongoose.Types.ObjectId(),
+    instructor: assignedCourseOwnerId,
+    catalogId: 'owner:assigned-course',
+    title: 'Assigned classroom course',
+    description: 'A course assigned to a co-teacher',
+    category: 'Learning Area',
+    classrooms: [classroomId],
+    units: []
+};
+const gradeRestrictedCourse = {
+    _id: new mongoose.Types.ObjectId(),
+    instructor: instructorId,
+    catalogId: 'owner:grade-four-course',
+    title: 'Grade Four Course',
+    description: 'A course restricted to Grade 4',
+    category: 'Learning Area',
+    grade: 4,
+    school: schoolId,
+    academicYear: '2026',
+    classrooms: [classroomId],
+    isPublished: true,
+    visibility: 'Public',
+    units: []
 };
 const activity = {
     _id: activityId,
@@ -82,9 +119,24 @@ const discussionActivity = {
 };
 
 const fakeModels = {
-    '../models/Course': { findOne: async () => course },
-    '../models/Enrollment': { exists: async () => isEnrolled },
+    '../models/Course': {
+        findOne: async filter => filter.instructor && String(filter.instructor) !== String(course.instructor)
+            ? null
+            : course,
+        deleteOne: async filter => {
+            deletedCourseIds.push(String(filter._id));
+            return { deletedCount: 1 };
+        },
+        find: filter => filter.isPublished
+            ? queryFor([gradeRestrictedCourse])
+            : queryFor([course, assignedCourse].filter(item => (
+                String(item.instructor) === String(filter.$or[0].instructor)
+                || item.classrooms?.some(id => filter.$or[1].classrooms.$in.map(String).includes(String(id)))
+            )))
+    },
+    '../models/Enrollment': { exists: async () => isEnrolled, aggregate: async () => [] },
     '../models/CourseActivity': {
+        exists: async () => hasCourseActivity,
         find: () => queryFor([activity, ...savedCourseActivities]),
         findOne: async filter => {
             if (String(filter._id) === String(assignmentActivityId)) return assignmentActivity;
@@ -177,13 +229,26 @@ const fakeModels = {
             return post;
         }
     },
-    '../models/AttendanceRecord': {},
+    '../models/AttendanceRecord': { exists: async () => hasAttendanceRecord },
+    '../models/Classroom': {
+        find: filter => ({
+            distinct: async () => String(filter.teachers) === String(assignedInstructorId) ? [classroomId] : []
+        }),
+        exists: async () => true
+    },
     '../models/User': {},
     '../middlewares/authMiddleware': {
         protect: (req, res, next) => {
+            const isAssignedInstructor = req.headers['x-test-user'] === 'assigned';
             req.user = {
-                _id: studentId,
-                role: req.headers['x-test-role'] || 'student'
+                _id: (req.headers['x-test-role'] || 'student') === 'instructor'
+                    ? (isAssignedInstructor ? assignedInstructorId : instructorId)
+                    : studentId,
+                role: req.headers['x-test-role'] || 'student',
+                grade: req.headers['x-test-grade'] ? Number(req.headers['x-test-grade']) : null,
+                school: schoolId,
+                academicYear: '2026',
+                classroom: classroomId
             };
             next();
         },
@@ -204,6 +269,51 @@ Module._load = function(request, parent, isMain) {
 };
 const learningRoutes = require('../routes/learningRoutes');
 Module._load = originalLoad;
+
+test('instructors can see courses assigned to their classrooms without managing another instructor’s course', async (t) => {
+    const app = express();
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/learning/courses/mine`, {
+        headers: { 'x-test-role': 'instructor', 'x-test-user': 'assigned' }
+    });
+    assert.equal(response.status, 200);
+    const { courses } = await response.json();
+    assert.equal(courses.length, 1);
+    assert.equal(courses.find(item => item.catalogId === assignedCourse.catalogId).isManagedByMe, false);
+
+    const ownerResponse = await fetch(`http://127.0.0.1:${server.address().port}/api/learning/courses/mine`, {
+        headers: { 'x-test-role': 'instructor' }
+    });
+    const ownerCourses = (await ownerResponse.json()).courses;
+    assert.equal(ownerCourses.length, 1);
+    assert.equal(ownerCourses[0].isManagedByMe, true);
+});
+
+test('student course discovery filters courses outside the learner grade', async (t) => {
+    const app = express();
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/learning/courses/public`;
+    const lowerGradeResponse = await fetch(endpoint, { headers: { 'x-test-grade': '3' } });
+    assert.equal(lowerGradeResponse.status, 200);
+    assert.deepEqual((await lowerGradeResponse.json()).courses, []);
+
+    const matchingGradeResponse = await fetch(endpoint, { headers: { 'x-test-grade': '4' } });
+    assert.equal(matchingGradeResponse.status, 200);
+    const { courses } = await matchingGradeResponse.json();
+    assert.deepEqual(courses.map(item => item.catalogId), [gradeRestrictedCourse.catalogId]);
+});
 
 test('student activity routes hide quiz keys, grade attempts server-side, and require enrollment', async (t) => {
     const app = express();
@@ -413,4 +523,68 @@ test('student portfolio responses include quiz learning outcome links', async (t
     assert.equal(response.status, 200);
     const { quizAttempts } = await response.json();
     assert.deepEqual(quizAttempts[0].learningOutcomeIds, ['outcome-conversation-1']);
+});
+
+test('instructors can delete their own draft courses without linked learner data', async (t) => {
+    const previousEnrollment = isEnrolled;
+    const previousStatus = course.status;
+    const previousDeleteCount = deletedCourseIds.length;
+    isEnrolled = false;
+    course.status = 'draft';
+
+    const app = express();
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => {
+        isEnrolled = previousEnrollment;
+        course.status = previousStatus;
+        return new Promise((resolve, reject) => {
+            server.close(error => error ? reject(error) : resolve());
+        });
+    });
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/learning/courses/${encodeURIComponent(course.catalogId)}`;
+    const response = await fetch(endpoint, { method: 'DELETE', headers: { 'x-test-role': 'instructor' } });
+    assert.equal(response.status, 200);
+    assert.equal(deletedCourseIds.length, previousDeleteCount + 1);
+    assert.equal(deletedCourseIds.at(-1), String(course._id));
+
+    const otherOwnerResponse = await fetch(endpoint, {
+        method: 'DELETE',
+        headers: { 'x-test-role': 'instructor', 'x-test-user': 'assigned' }
+    });
+    assert.equal(otherOwnerResponse.status, 404);
+});
+
+test('course deletion rejects published courses and drafts with activity data', async (t) => {
+    const previousEnrollment = isEnrolled;
+    const previousActivity = hasCourseActivity;
+    const previousStatus = course.status;
+    const previousDeleteCount = deletedCourseIds.length;
+    isEnrolled = false;
+
+    const app = express();
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => {
+        isEnrolled = previousEnrollment;
+        hasCourseActivity = previousActivity;
+        course.status = previousStatus;
+        return new Promise((resolve, reject) => {
+            server.close(error => error ? reject(error) : resolve());
+        });
+    });
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/learning/courses/${encodeURIComponent(course.catalogId)}`;
+    course.status = 'published';
+    const publishedResponse = await fetch(endpoint, { method: 'DELETE', headers: { 'x-test-role': 'instructor' } });
+    assert.equal(publishedResponse.status, 409);
+
+    course.status = 'draft';
+    hasCourseActivity = true;
+    const linkedResponse = await fetch(endpoint, { method: 'DELETE', headers: { 'x-test-role': 'instructor' } });
+    assert.equal(linkedResponse.status, 409);
+    assert.equal(deletedCourseIds.length, previousDeleteCount);
 });

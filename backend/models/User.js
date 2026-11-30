@@ -47,13 +47,6 @@ const userSchema = new mongoose.Schema({
     secondName: { type: String, trim: true, maxlength: 100 },
     lastName: { type: String, trim: true, maxlength: 100 },
     preferredName: { type: String, trim: true, maxlength: 100 },
-    dateOfBirth: { type: Date },
-    gender: { type: String, trim: true, maxlength: 50 },
-    countryOfOrigin: { type: String, trim: true, maxlength: 100 },
-    countryOfResidence: { type: String, trim: true, maxlength: 100 },
-    streetOfResidence: { type: String, trim: true, maxlength: 200 },
-    countyOfResidence: { type: String, trim: true, maxlength: 100 },
-    postalCode: { type: String, trim: true, maxlength: 30 },
     phoneNumber: { type: String, trim: true, maxlength: 30 },
     profilePicture: {
         type: String,
@@ -87,6 +80,30 @@ const userSchema = new mongoose.Schema({
     className: {
         type: String,
         trim: true
+    },
+    grade: {
+        type: Number,
+        min: 1,
+        max: 9,
+        validate: {
+            validator: value => value == null || Number.isInteger(value),
+            message: 'Grade must be a whole number from 1 to 9'
+        }
+    },
+    school: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'School',
+        default: null
+    },
+    academicYear: {
+        type: String,
+        trim: true,
+        maxlength: 30
+    },
+    classroom: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Classroom',
+        default: null
     },
     enrollmentDate: {
         type: Date

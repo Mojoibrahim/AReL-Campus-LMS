@@ -3,6 +3,8 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import FloatingChatBot from '../../components/FloatingChatBot';
 import ProfileEditor from '../../components/ProfileEditor';
+import { cbcLearningBands } from '../../utils/cbcCurriculum';
+import SchoolPlacementPanel from './SchoolPlacementPanel';
 import './AdminDashboard.css';
 
 const EnrollmentChart = lazy(() => import('./EnrollmentChart'));
@@ -35,17 +37,10 @@ const enrollmentData = {
   ],
 };
 
-const courses = [
-  { name: 'Digital Skills for the Workplace', category: 'Digital literacy', instructor: 'Grace Wanjiku', learners: 384, completion: 82, status: 'Published', color: 'violet', initials: 'DS' },
-  { name: 'Introduction to Data Analytics', category: 'Technology', instructor: 'David Otieno', learners: 296, completion: 68, status: 'Published', color: 'blue', initials: 'DA' },
-  { name: 'Entrepreneurship & Business', category: 'Business', instructor: 'Faith Njeri', learners: 241, completion: 74, status: 'Published', color: 'amber', initials: 'EB' },
-  { name: 'Communication Skills', category: 'Professional skills', instructor: 'Peter Mwangi', learners: 188, completion: 91, status: 'Review', color: 'green', initials: 'CS' },
-];
-
 const activities = [
-  { initials: 'JM', name: 'Joyce Muthoni', action: 'completed', target: 'Digital Skills for the Workplace', time: '12 min ago', color: 'peach' },
-  { initials: 'DO', name: 'Daniel Omondi', action: 'enrolled in', target: 'Introduction to Data Analytics', time: '38 min ago', color: 'blue' },
-  { initials: 'AW', name: 'Alice Wambui', action: 'submitted an assessment in', target: 'Communication Skills', time: '1 hr ago', color: 'green' },
+  { initials: 'JM', name: 'Joyce Muthoni', action: 'completed', target: 'Grade 3 English', time: '12 min ago', color: 'peach' },
+  { initials: 'DO', name: 'Daniel Omondi', action: 'enrolled in', target: 'Grade 5 Science & Technology', time: '38 min ago', color: 'blue' },
+  { initials: 'AW', name: 'Alice Wambui', action: 'submitted an assessment in', target: 'Grade 8 Mathematics', time: '1 hr ago', color: 'green' },
 ];
 
 const initialUsers = [
@@ -69,6 +64,7 @@ const initialApprovals = [
 const navItems = [
   { label: 'Overview', icon: 'grid', target: 'dashboard' },
   { label: 'Courses', icon: 'book', target: 'courses' },
+  { label: 'Classes', icon: 'users', target: 'classes' },
   { label: 'Students', icon: 'users', target: 'students' },
   { label: 'Instructors', icon: 'users', target: 'instructors', count: '3' },
   { label: 'Fees', icon: 'wallet', target: 'fees' },
@@ -152,12 +148,14 @@ function AdminDashboard() {
   const navigate = useNavigate();
   const [range, setRange] = useState('30 days');
   const [courseSearch, setCourseSearch] = useState('');
+  const [selectedCourseBand, setSelectedCourseBand] = useState(null);
   const [activeNav, setActiveNav] = useState('Overview');
   const [activeSection, setActiveSection] = useState('overview');
   const [showNotifications, setShowNotifications] = useState(false);
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('user_data') || '{}'));
   const [managedUsers, setManagedUsers] = useState(initialUsers);
   const [directoryUsers, setDirectoryUsers] = useState([]);
+  const [classroomCount, setClassroomCount] = useState(null);
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryError, setDirectoryError] = useState('');
   const [studentSort, setStudentSort] = useState('name');
@@ -169,10 +167,13 @@ function AdminDashboard() {
   const [announcementAudience, setAnnouncementAudience] = useState('Parents');
   const [broadcastMessage, setBroadcastMessage] = useState('');
   const firstName = user.name?.trim().split(/\s+/)[0] || 'Admin';
-  const filteredCourses = useMemo(
-    () => courses.filter((course) => `${course.name} ${course.category} ${course.instructor}`.toLowerCase().includes(courseSearch.toLowerCase())),
-    [courseSearch],
-  );
+  const filteredCourseBands = useMemo(() => cbcLearningBands.filter((band) => (
+    `${band.label} ${band.gradeRange} ${band.subjects.join(' ')}`.toLowerCase().includes(courseSearch.toLowerCase())
+  )), [courseSearch]);
+  const selectedBand = cbcLearningBands.find((band) => band.id === selectedCourseBand);
+  const filteredBandSubjects = selectedBand?.subjects.filter((subject) => (
+    `${subject} ${selectedBand.label} ${selectedBand.gradeRange}`.toLowerCase().includes(courseSearch.toLowerCase())
+  )) || [];
   const students = useMemo(() => {
     const records = directoryUsers.filter((record) => record.role?.toLowerCase() === 'student');
     return records.sort((left, right) => {
@@ -223,6 +224,7 @@ function AdminDashboard() {
   const sectionTitles = {
     overview: 'Overview',
     courses: 'Courses',
+    classes: 'Classes',
     students: 'Students',
     instructors: 'Instructors',
     assessments: 'Assessments',
@@ -236,6 +238,7 @@ function AdminDashboard() {
   const sectionByTarget = {
     dashboard: 'overview',
     courses: 'courses',
+    classes: 'classes',
     people: 'students',
     learners: 'students',
     students: 'students',
@@ -254,6 +257,7 @@ function AdminDashboard() {
   const activeNavBySection = {
     overview: 'Overview',
     courses: 'Courses',
+    classes: 'Classes',
     students: 'Students',
     instructors: 'Instructors',
     assessments: 'Courses',
@@ -287,8 +291,8 @@ function AdminDashboard() {
 
   const exportReport = () => {
     const rows = [
-      ['Course', 'Category', 'Instructor', 'Learners', 'Completion rate', 'Status'],
-      ...courses.map((course) => [course.name, course.category, course.instructor, course.learners, `${course.completion}%`, course.status]),
+      ['Subject', 'Grade band', 'Grades'],
+      ...cbcLearningBands.flatMap((band) => band.subjects.map((subject) => [subject, band.label, band.gradeRange])),
     ];
     downloadCsv('tusome-tec-course-report.csv', rows);
   };
@@ -405,7 +409,8 @@ function AdminDashboard() {
               <Icon name={item.icon} size={19} />
               <span>{item.label}</span>
               {item.count && <span className={item.label === 'Instructors' ? 'nav-pending' : 'nav-count'}>{item.count}</span>}
-              {item.label === 'Courses' && <span className="nav-count">24</span>}
+              {item.label === 'Courses' && <span className="nav-count">{cbcLearningBands.reduce((total, band) => total + band.subjects.length, 0)}</span>}
+              {item.label === 'Classes' && <span className="nav-count">{classroomCount === null ? '…' : classroomCount}</span>}
             </a>
           ))}
         </nav>
@@ -439,7 +444,7 @@ function AdminDashboard() {
           <Icon name="logout" size={18} /><span>Sign out</span>
         </button>
       </aside>
-      <FloatingChatBot courseCount={courses.length} />
+      <FloatingChatBot courseCount={cbcLearningBands.reduce((total, band) => total + band.subjects.length, 0)} />
 
       <main className="admin-main">
         <header className="admin-topbar">
@@ -540,29 +545,35 @@ function AdminDashboard() {
           <section className="lower-grid" style={{ ...visibleWhen('overview', 'courses', 'assessments'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="panel courses-panel" id="courses" style={visibleWhen('overview', 'courses')}>
               <div className="panel-heading courses-heading">
-                <div><h2>Course performance</h2><p>Review engagement and learner progress</p></div>
+                <div><h2>Kenya CBC subjects</h2><p>Browse learning areas by grade band</p></div>
                 <div className="course-tools">
-                  <label className="course-search"><Icon name="search" size={16} /><input aria-label="Search courses" placeholder="Search courses" value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} /></label>
-                  <a href="#courses" className="text-link">All courses <Icon name="chevron" size={14} /></a>
+                  <label className="course-search"><Icon name="search" size={16} /><input aria-label="Search CBC subjects" placeholder="Search subjects" value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} /></label>
+                  {selectedBand && <button type="button" className="text-link" onClick={() => setSelectedCourseBand(null)}>All grade bands <Icon name="chevron" size={14} /></button>}
                 </div>
               </div>
-              <div className="course-table-wrap">
-                <table className="course-table">
-                  <thead><tr><th>COURSE</th><th>INSTRUCTOR</th><th>LEARNERS</th><th>COMPLETION</th><th>STATUS</th></tr></thead>
-                  <tbody>
-                    {filteredCourses.map((course) => (
-                      <tr key={course.name}>
-                        <td><div className="course-name-cell"><span className={`course-cover cover-${course.color}`}>{course.initials}</span><span><strong>{course.name}</strong><small>{course.category}</small></span></div></td>
-                        <td className="instructor-cell">{course.instructor}</td>
-                        <td className="learner-count">{course.learners}</td>
-                        <td><div className="completion-cell"><div className="completion-track"><span style={{ width: `${course.completion}%` }} /></div><span>{course.completion}%</span></div></td>
-                        <td><span className={`course-status${course.status === 'Review' ? ' status-review' : ''}`}><i />{course.status}</span></td>
-                      </tr>
-                    ))}
-                    {filteredCourses.length === 0 && <tr><td className="empty-courses" colSpan="5">No courses match “{courseSearch}”.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
+              {selectedBand ? (
+                <div className="cbc-subject-grid" aria-label={`${selectedBand.label} subjects`}>
+                  {filteredBandSubjects.map((subject) => (
+                    <article className="cbc-subject-card" key={subject}>
+                      <span className="cbc-subject-mark">{subject.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase()}</span>
+                      <strong>{subject}</strong>
+                      <small>{selectedBand.gradeRange}</small>
+                    </article>
+                  ))}
+                  {!filteredBandSubjects.length && <p className="empty-courses">No subjects match “{courseSearch}”.</p>}
+                </div>
+              ) : (
+                <div className="cbc-band-grid" aria-label="CBC grade bands">
+                  {filteredCourseBands.map((band) => (
+                    <button className="cbc-band-card" key={band.id} type="button" onClick={() => setSelectedCourseBand(band.id)}>
+                      <span className="cbc-subject-mark"><Icon name="book" size={20} /></span>
+                      <span><strong>{band.label}</strong><small>{band.gradeRange} · {band.subjects.length} subjects</small></span>
+                      <Icon name="chevron" size={18} />
+                    </button>
+                  ))}
+                  {!filteredCourseBands.length && <p className="empty-courses">No subjects match “{courseSearch}”.</p>}
+                </div>
+              )}
             </article>
 
             <article className="panel attention-panel" style={visibleWhen('overview', 'assessments')}>
@@ -577,7 +588,7 @@ function AdminDashboard() {
             </article>
           </section>
 
-          <section className="admin-tools-grid" aria-label="Institution management tools" style={{ ...visibleWhen('overview', 'students', 'instructors', 'fees', 'curriculum', 'reports', 'communications', 'user-management', 'audit-reports'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
+          <section className="admin-tools-grid" aria-label="Institution management tools" style={{ ...visibleWhen('overview', 'classes', 'students', 'instructors', 'fees', 'curriculum', 'reports', 'communications', 'user-management', 'audit-reports'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="panel management-panel directory-panel" id="learners" style={visibleWhen('overview', 'students')}>
               <div className="panel-heading management-heading">
                 <div><h2>Registered students</h2><p>{students.length} student{students.length === 1 ? '' : 's'} in the directory</p></div>
@@ -705,6 +716,9 @@ function AdminDashboard() {
                   </div>
                 ))}
               </div>
+            </article>
+            <article className="panel school-placement-admin-panel" style={visibleWhen('classes')}>
+              <SchoolPlacementPanel onClassroomCountChange={setClassroomCount} />
             </article>
 
             <article className="panel reports-panel" id="audit-reports" style={visibleWhen('overview', 'reports', 'audit-reports')}>

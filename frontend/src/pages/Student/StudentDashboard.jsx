@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import PaymentForm from '../../PaymentForm';
 import FloatingChatBot from '../../components/FloatingChatBot';
 import ProfileEditor from '../../components/ProfileEditor';
+import { cbcLearningBands, getCbcBandForGrade, isCbcSubjectCourse } from '../../utils/cbcCurriculum';
 import {
   courseCatalogStorageKey,
   courseCatalogUpdatedEvent,
@@ -12,49 +13,20 @@ import {
   writeStoredArray,
 } from '../../utils/courseCatalog';
 import learningApi, { getLearningApiError } from '../../utils/learningApi';
+import {
+  cacheOfflineCourse,
+  cacheOfflineEnrollments,
+  offlineQueueChangeEvent,
+  offlineSubmissionSyncedEvent,
+  queueSubmission,
+  readQueuedSubmissions,
+  readOfflineCourses,
+  readOfflineEnrollments,
+  syncQueuedSubmissions,
+} from '../../utils/offlineSubmissionQueue';
 import './StudentDashboard.css';
 
-const courses = [
-  {
-    title: 'Introduction to UI/UX Design',
-    category: 'Design',
-    progress: 72,
-    color: 'purple',
-    initials: 'UI',
-    units: [
-      { title: 'Design foundations', modules: [{ title: 'Design foundations', topics: ['Visual hierarchy', 'Color and contrast', 'Design consistency'] }] },
-      { title: 'Understanding users', modules: [{ title: 'Understanding users', topics: ['User research', 'Personas and needs', 'Usability testing'] }] },
-    ],
-  },
-  {
-    title: 'Web Development Fundamentals',
-    category: 'Development',
-    progress: 48,
-    color: 'blue',
-    initials: 'WD',
-    units: [
-      { title: 'HTML foundations', modules: [{ title: 'HTML foundations', topics: ['Semantic page structure', 'Links and images', 'Accessible forms'] }] },
-      { title: 'CSS and responsive design', modules: [{ title: 'CSS and responsive design', topics: ['The CSS box model', 'Flexbox and grid', 'Responsive layouts'] }] },
-    ],
-  },
-  {
-    title: 'Digital Marketing Essentials',
-    category: 'Marketing',
-    progress: 25,
-    color: 'orange',
-    initials: 'DM',
-    units: [
-      { title: 'Marketing fundamentals', modules: [{ title: 'Marketing fundamentals', topics: ['Audience research', 'Value propositions', 'Campaign goals'] }] },
-      { title: 'Campaign planning', modules: [{ title: 'Campaign planning', topics: ['Channel selection', 'Content calendars', 'Measuring results'] }] },
-    ],
-  },
-];
-
-const schedule = [
-  { day: '14', month: 'OCT', title: 'Design principles workshop', time: 'Today · 2:00 PM', color: 'purple' },
-  { day: '16', month: 'OCT', title: 'HTML & CSS live session', time: 'Thu · 10:30 AM', color: 'blue' },
-  { day: '18', month: 'OCT', title: 'Marketing quiz deadline', time: 'Sat · 11:59 PM', color: 'orange' },
-];
+const schedule = [];
 
 const navigation = [
   { label: 'Dashboard', icon: 'home' },
@@ -70,45 +42,30 @@ const navigation = [
 ];
 
 const courseNavigation = ['Home', 'Content', 'Activities', 'Learning materials', 'Classlist', 'Grades', 'Help'];
-
-const additionalExploreCourses = [
-  { title: 'English Communication Skills', category: 'Languages', progress: 0, color: 'green', initials: 'EN' },
-  { title: 'Data Literacy for Everyone', category: 'Technology', progress: 0, color: 'blue', initials: 'DL' },
-  { title: 'Project Management Basics', category: 'Business', progress: 0, color: 'orange', initials: 'PM' },
-];
-
-const assignments = [
-  { id: 'design', title: 'Design principles reflection', course: 'Introduction to UI/UX Design', due: 'Due Oct 18' },
-  { id: 'web', title: 'Build a responsive landing page', course: 'Web Development Fundamentals', due: 'Due Oct 21' },
-  { id: 'marketing', title: 'Campaign audience analysis', course: 'Digital Marketing Essentials', due: 'Due Oct 24' },
-];
-
-const learningMaterials = [
-  { id: 'ui-notes', course: courses[0].title, title: 'Design principles study notes', type: 'Downloadable notes', content: 'UI/UX Design — Study Notes\n\nVisual hierarchy: use size, contrast, spacing, and placement to show the order of importance.\n\nConsistency: reuse familiar patterns, labels, and controls so learners can predict how an interface behaves.\n\nAccessibility: provide readable contrast, descriptive labels, keyboard access, and clear feedback for actions.\n\nUser testing: observe representative users completing tasks, note where they hesitate, then improve the design.' },
-  { id: 'web-module', course: courses[1].title, title: 'HTML & CSS offline module', type: 'Offline-compatible module', content: 'Web Development — Offline Module\n\nHTML gives a page its structure. Use semantic elements such as header, main, nav, section, and footer.\n\nCSS controls presentation. The box model consists of content, padding, border, and margin.\n\nResponsive layouts use flexible widths, grid or flexbox, and breakpoints to adapt to different screens.\n\nPractice: create a semantic page, add a stylesheet, and test it at narrow and wide viewport sizes.' },
-  { id: 'marketing-video', course: courses[2].title, title: 'Campaign planning recorded lesson', type: 'Recorded video', unavailable: true },
-];
-
-const quiz = {
-  id: 'design-principles-quiz',
-  title: 'Design principles quick quiz',
-  course: courses[0].title,
-  question: 'Which practice best supports a clear visual hierarchy?',
-  options: ['Use size and contrast to emphasize important content', 'Give every element the same visual weight', 'Remove headings and spacing'],
-  answer: 'Use size and contrast to emphasize important content',
+const evidenceTypeLabels = {
+  written: 'Written response',
+  quiz: 'Quiz',
+  practical: 'Practical task',
+  project: 'Project',
+  oral: 'Oral explanation',
+  audio: 'Audio recording',
+  observation: 'Teacher observation',
+  reflection: 'Learner reflection',
+  portfolio: 'Portfolio item',
+  photo: 'Photo evidence',
+  video: 'Video evidence',
 };
 
+const assignments = [];
+const learningMaterials = [];
+
 const studentMessages = [
-  { id: 'teacher-design', sender: 'Ms. Wanjiku · Instructor', subject: 'Design workshop resources', message: 'Please review the study notes before the next design principles workshop.', type: 'Teacher message' },
+  { id: 'teacher-cbc', sender: 'Your instructor', subject: 'CBC subject materials', message: 'Published subject materials and activities will appear in your CBC courses.', type: 'Teacher message' },
   { id: 'school-term', sender: 'TusomeTec Academy', subject: 'Learning term reminder', message: 'Check your upcoming deadlines and class schedule for this week.', type: 'Institution announcement' },
   { id: 'submission-alert', sender: 'System alert', subject: 'Assignment submission', message: 'Your submitted work will appear in Submissions while it is awaiting review.', type: 'System alert' },
 ];
 
-const studyGroups = [
-  { id: 'design-circle', name: 'Design thinking circle', topic: 'UI/UX Design', members: 18, color: 'purple' },
-  { id: 'web-builders', name: 'Frontend builders', topic: 'Web Development', members: 24, color: 'blue' },
-  { id: 'marketing-lab', name: 'Marketing study lab', topic: 'Digital Marketing', members: 12, color: 'orange' },
-];
+const studyGroups = [];
 
 function Icon({ name, size = 20 }) {
   const paths = {
@@ -151,28 +108,31 @@ function TestDashboard() {
   const [activeSection, setActiveSection] = useState('Dashboard');
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('user_data') || '{}'));
   const firstName = user.name?.trim().split(/\s+/)[0] || 'Student';
+  const studentUserId = String(user.id || user._id || '');
+  const learnerGrade = Number(user.grade);
+  const learnerBand = getCbcBandForGrade(learnerGrade);
+  const studentCbcBands = learnerBand ? [learnerBand] : cbcLearningBands;
+  const learningBand = learnerBand?.id === 'lower-primary'
+    ? 'lower-primary'
+    : learnerBand?.id === 'upper-primary' ? 'upper-primary' : learnerBand ? 'junior-school' : 'unplaced';
   const [instructorCourses, setInstructorCourses] = useState(() => readStoredArray(courseCatalogStorageKey).map(normalizeCourseHierarchy));
   const [serverCourses, setServerCourses] = useState([]);
   const [serverEnrollments, setServerEnrollments] = useState([]);
   const [courseApiError, setCourseApiError] = useState('');
   const [enrollmentApiError, setEnrollmentApiError] = useState('');
   const [enrolledCourses, setEnrolledCourses] = useState(() => [
-    ...courses.map((course) => course.title),
-    ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => typeof title === 'string'),
+    ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => (
+      typeof title === 'string' && isCbcSubjectCourse({ title })
+    )),
   ]);
   const [courseStorageError, setCourseStorageError] = useState('');
   const [sessionReminders, setSessionReminders] = useState([]);
-  const [selectedFiles, setSelectedFiles] = useState({});
-  const [submittedAssignments, setSubmittedAssignments] = useState([]);
   const [joinedGroups, setJoinedGroups] = useState([]);
-  const [selectedCourse, setSelectedCourse] = useState(courses[0].title);
+  const [selectedCourse, setSelectedCourse] = useState('');
   const [selectedTopic, setSelectedTopic] = useState({ unitIndex: 0, moduleIndex: 0, topicIndex: 0 });
   const [activeCourseTab, setActiveCourseTab] = useState('Content');
   const [activeActivitySection, setActiveActivitySection] = useState('Assignments');
   const [activityMenuOpen, setActivityMenuOpen] = useState(false);
-  const [quizAnswer, setQuizAnswer] = useState('');
-  const [quizFeedback, setQuizFeedback] = useState('');
-  const [quizScore, setQuizScore] = useState(null);
   const [readMessages, setReadMessages] = useState([]);
   const [studentCourseActivities, setStudentCourseActivities] = useState({});
   const [studentCourseActivityLoading, setStudentCourseActivityLoading] = useState(false);
@@ -183,6 +143,12 @@ function TestDashboard() {
   const [studentSubmissionPageLoading, setStudentSubmissionPageLoading] = useState(false);
   const [studentActivityFeedback, setStudentActivityFeedback] = useState({});
   const [studentQuizAnswers, setStudentQuizAnswers] = useState({});
+  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [offlineSavingCourse, setOfflineSavingCourse] = useState(false);
+  const [offlineSavedCourseIds, setOfflineSavedCourseIds] = useState([]);
+  const [offlineSyncMessage, setOfflineSyncMessage] = useState('');
+  const [offlineSyncError, setOfflineSyncError] = useState('');
   const instructorCourseSource = [
     ...serverCourses,
     ...instructorCourses.filter((course) => !serverCourses.some((remoteCourse) => (
@@ -190,7 +156,12 @@ function TestDashboard() {
     ))),
   ];
   const publishedInstructorCourses = instructorCourseSource
-    .filter((course) => course.status === 'published' && course.visibility === 'Public')
+    .filter((course) => course.status === 'published'
+      && course.visibility === 'Public'
+      && isCbcSubjectCourse(course)
+      && (user.grade
+        ? course.grade == null || Number(course.grade) === Number(user.grade)
+        : course.grade == null))
     .map((course) => {
       const normalizedCourse = normalizeCourseHierarchy(course);
       return {
@@ -200,34 +171,119 @@ function TestDashboard() {
         initials: course.initials || course.title.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase(),
       };
     });
-  const courseCatalog = [
-    ...courses.map(normalizeCourseHierarchy),
-    ...publishedInstructorCourses.filter((course) => !courses.some((existing) => existing.title === course.title)),
-  ];
-  const exploreCourseCatalog = [
-    ...courseCatalog,
-    ...additionalExploreCourses.filter((course) => !courseCatalog.some((existing) => existing.title === course.title)),
-  ];
+  const courseCatalog = publishedInstructorCourses;
   const activeCourse = courseCatalog.find((course) => course.title === selectedCourse);
   const activeCourseCatalogId = activeCourse?.catalogId;
   const activeCourseServerEnrolled = activeCourseCatalogId
     ? serverEnrollments.some((enrollment) => enrollment.course?.catalogId === activeCourseCatalogId)
     : false;
-  const serverEnrollmentCatalogIds = [...new Set(serverEnrollments.map((enrollment) => enrollment.course?.catalogId).filter(Boolean))];
-  const serverEnrollmentCatalogIdsKey = JSON.stringify(serverEnrollmentCatalogIds);
+  const cbcEnrollmentCatalogIds = [...new Set(serverEnrollments
+    .filter((enrollment) => isCbcSubjectCourse(enrollment.course))
+    .map((enrollment) => enrollment.course?.catalogId)
+    .filter(Boolean))];
+  const serverEnrollmentCatalogIdsKey = JSON.stringify(cbcEnrollmentCatalogIds);
   const isEnrolledInCourse = (course) => (
     course.catalogId
       ? serverEnrollments.some((enrollment) => enrollment.course?.catalogId === course.catalogId)
       : enrolledCourses.includes(course.title)
   );
+  const getPublishedSubjectCourses = (subject) => publishedInstructorCourses.filter((course) => (
+    (course.learningArea || '').trim().toLowerCase() === subject.toLowerCase()
+    || course.title.toLowerCase().startsWith(`${subject.toLowerCase()} - grade `)
+  ));
+  const enrolledCbcSubjects = studentCbcBands.flatMap((band) => band.subjects.map((subject) => ({
+    band,
+    subject,
+    course: getPublishedSubjectCourses(subject).find(isEnrolledInCourse),
+  })).filter((item) => item.course));
+
+  useEffect(() => {
+    let active = true;
+    const refreshQueueCount = async () => {
+      try {
+        const queued = await readQueuedSubmissions(studentUserId);
+        if (active) {
+          setOfflineQueueCount(queued.length);
+          const issue = queued.find((item) => item.lastError);
+          if (issue) setOfflineSyncError(`A saved submission needs attention: ${issue.lastError}. It remains on this device; correct the issue or contact your teacher.`);
+        }
+      } catch (error) {
+        console.error('Could not read locally queued learner work.', error);
+        if (active) setOfflineSyncError('Saved offline work could not be read from this device.');
+      }
+    };
+    const syncOfflineWork = async () => {
+      if (!navigator.onLine || !localStorage.getItem('jwt_token')) return;
+      setOfflineSyncError('');
+      try {
+        const result = await syncQueuedSubmissions(learningApi, studentUserId);
+        if (active && result.synced) setOfflineSyncMessage(`${result.synced} saved item${result.synced === 1 ? '' : 's'} synced.`);
+      } catch (error) {
+        console.error('Could not synchronize locally queued learner work.', error);
+        if (active) setOfflineSyncError('Offline work is still saved on this device, but could not be synchronized.');
+      } finally {
+        if (active) await refreshQueueCount();
+      }
+    };
+    const handleQueueChange = (event) => {
+      if (active && event.detail?.userId === studentUserId) setOfflineQueueCount(event.detail?.count || 0);
+    };
+    const handleOnline = () => {
+      if (active) setIsOnline(true);
+      syncOfflineWork();
+    };
+    const handleOffline = () => {
+      if (active) setIsOnline(false);
+    };
+    const handleSubmissionSynced = (event) => {
+      const { catalogId, submission } = event.detail || {};
+      if (!catalogId || !submission || !active) return;
+      setStudentCourseResponses((current) => {
+        const responses = current[catalogId] || { submissions: [], quizAttempts: [], discussionPosts: [] };
+        if (responses.submissions.some((item) => item.id === submission.id)) return current;
+        return {
+          ...current,
+          [catalogId]: { ...responses, submissions: [submission, ...(responses.submissions || [])] },
+        };
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener(offlineQueueChangeEvent, handleQueueChange);
+    window.addEventListener(offlineSubmissionSyncedEvent, handleSubmissionSynced);
+    refreshQueueCount();
+    syncOfflineWork();
+    readOfflineCourses(studentUserId).then((cachedCourses) => {
+      if (active) {
+        setOfflineSavedCourseIds(cachedCourses.map((course) => course.catalogId).filter(Boolean));
+        setServerCourses(cachedCourses);
+      }
+    }).catch((error) => {
+      console.error('Could not read saved lesson content.', error);
+      if (active) setOfflineSyncError('Saved lesson content could not be read from this device.');
+    });
+    readOfflineEnrollments(studentUserId).then((cachedEnrollments) => {
+      if (active && cachedEnrollments.length) setServerEnrollments(cachedEnrollments);
+    }).catch((error) => {
+      console.error('Could not read saved course enrollments.', error);
+    });
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(offlineQueueChangeEvent, handleQueueChange);
+      window.removeEventListener(offlineSubmissionSyncedEvent, handleSubmissionSynced);
+    };
+  }, [studentUserId]);
 
   useEffect(() => {
     const syncCourseCatalog = () => setInstructorCourses(readStoredArray(courseCatalogStorageKey).map(normalizeCourseHierarchy));
     const syncEnrollments = (event) => {
       if (event.key === studentEnrollmentsStorageKey) {
         setEnrolledCourses([
-          ...courses.map((course) => course.title),
-          ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => typeof title === 'string'),
+          ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => (
+            typeof title === 'string' && isCbcSubjectCourse({ title })
+          )),
         ]);
       }
     };
@@ -260,6 +316,9 @@ function TestDashboard() {
       .then(({ data }) => {
         if (active) {
           setServerEnrollments(Array.isArray(data.enrollments) ? data.enrollments : []);
+          cacheOfflineEnrollments(studentUserId, Array.isArray(data.enrollments) ? data.enrollments : []).catch((error) => {
+            console.error('Could not cache learner enrollment data.', error);
+          });
           setEnrollmentApiError('');
         }
       })
@@ -269,7 +328,7 @@ function TestDashboard() {
       });
 
     return () => { active = false; };
-  }, []);
+  }, [studentUserId]);
   useEffect(() => {
     if (activeSection !== 'Course modules' || activeCourseTab !== 'Activities') return undefined;
     if (!activeCourseCatalogId) {
@@ -375,7 +434,7 @@ function TestDashboard() {
 
   useEffect(() => {
     try {
-      writeStoredArray(studentEnrollmentsStorageKey, enrolledCourses.filter((title) => !courses.some((course) => course.title === title)));
+      writeStoredArray(studentEnrollmentsStorageKey, enrolledCourses.filter((title) => isCbcSubjectCourse({ title })));
       setCourseStorageError('');
     } catch (error) {
       console.error('Could not save student course enrollments to browser storage.', error);
@@ -427,13 +486,6 @@ function TestDashboard() {
     ));
   };
 
-  const submitAssignment = (assignmentId) => {
-    if (!selectedFiles[assignmentId]) return;
-    setSubmittedAssignments((current) => (
-      current.includes(assignmentId) ? current : [...current, assignmentId]
-    ));
-  };
-
   const submitCourseAssignment = async (event, activity, catalogId = activeCourseCatalogId) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -448,6 +500,11 @@ function TestDashboard() {
     }
 
     const formData = new FormData();
+    const clientSubmissionId = globalThis.crypto?.randomUUID?.()
+      || `submission-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const evidenceType = form.elements.evidenceType.value || 'written';
+    formData.append('clientSubmissionId', clientSubmissionId);
+    formData.append('evidenceType', evidenceType);
     if (responseText) formData.append('responseText', responseText);
     if (file) formData.append('file', file);
     try {
@@ -472,10 +529,56 @@ function TestDashboard() {
       form.reset();
     } catch (error) {
       console.error('Could not submit course assignment.', error);
+      if (!error.response || !navigator.onLine) {
+        try {
+          await queueSubmission({
+            id: clientSubmissionId,
+            userId: studentUserId,
+            catalogId,
+            activityId: activity.serverId,
+            responseText,
+            evidenceType,
+            file: file || null,
+            fileName: file?.name || '',
+          });
+          setStudentActivityFeedback((current) => ({
+            ...current,
+            [activity.serverId]: { message: 'Saved securely on this device. It will sync to your course when you are online.' },
+          }));
+          form.reset();
+          return;
+        } catch (storageError) {
+          console.error('Could not save learner work for offline synchronization.', storageError);
+          setStudentActivityFeedback((current) => ({
+            ...current,
+            [activity.serverId]: { error: 'Submission failed and could not be saved offline. Keep this page open and try again.' },
+          }));
+          return;
+        }
+      }
       setStudentActivityFeedback((current) => ({
         ...current,
         [activity.serverId]: { error: getLearningApiError(error, 'Assignment could not be submitted.') },
       }));
+    }
+  };
+
+  const saveCourseForOffline = async (course) => {
+    if (!course?.catalogId) {
+      setOfflineSyncError('Only a published server course can be saved for offline learning.');
+      return;
+    }
+    setOfflineSavingCourse(true);
+    setOfflineSyncError('');
+    try {
+      await cacheOfflineCourse(course, studentUserId);
+      setOfflineSavedCourseIds((current) => [...new Set([...current, course.catalogId])]);
+      setOfflineSyncMessage('Lesson text and course outline are saved on this device for offline access.');
+    } catch (error) {
+      console.error('Could not save this course for offline access.', error);
+      setOfflineSyncError(error.message || 'This course could not be saved for offline access.');
+    } finally {
+      setOfflineSavingCourse(false);
     }
   };
 
@@ -564,19 +667,6 @@ function TestDashboard() {
     link.download = `${material.id}.txt`;
     link.click();
     URL.revokeObjectURL(url);
-  };
-
-  const submitQuiz = (event) => {
-    event.preventDefault();
-    if (!quizAnswer) {
-      setQuizFeedback('Choose an answer before checking your result.');
-      return;
-    }
-    const score = quizAnswer === quiz.answer ? 100 : 0;
-    setQuizScore(score);
-    setQuizFeedback(score === 100
-      ? 'Correct. Size and contrast help guide attention to important content.'
-      : 'Not quite. Visual hierarchy uses cues such as size and contrast to guide attention.');
   };
 
   const openCourse = (title, tab = 'Content') => {
@@ -695,6 +785,24 @@ function TestDashboard() {
               </button>
             ))}
           </nav>
+          {activeCourseTab === 'Content' && (
+            <div className="student-offline-download">
+              <button
+                type="button"
+                className="action-button"
+                disabled={!course?.catalogId || offlineSavingCourse}
+                onClick={() => saveCourseForOffline(course)}
+              >
+                {offlineSavingCourse ? 'Saving…' : offlineSavedCourseIds.includes(course?.catalogId) ? 'Update offline copy' : 'Save lessons for offline'}
+              </button>
+              <span>{offlineSavedCourseIds.includes(course?.catalogId) ? 'Available on this device' : 'Saves course outline and text lessons; video streaming may require connectivity.'}</span>
+            </div>
+          )}
+          {activeCourseTab === 'Content' && (course?.grade || course?.learningArea || course?.curriculum?.version || course?.curriculum?.sourceReference) && (
+            <p className="student-curriculum-source">
+              Course alignment details: {course.grade ? `Grade ${course.grade}` : ''}{course.learningArea ? ` · ${course.learningArea}` : ''}{course.curriculum?.framework ? ` · ${course.curriculum.framework}` : ''}{course.curriculum?.version ? ` · Version ${course.curriculum.version}` : ''}{course.curriculum?.sourceReference ? ` · Source: ${course.curriculum.sourceReference}` : ''}{course.curriculum?.license ? ` · License: ${course.curriculum.license}` : ''}. Source details are provided by the course publisher and may require school verification.
+            </p>
+          )}
           {activeCourseTab === 'Content' && (course?.units?.length ? (
             <div className="student-course-layout">
               <aside className="panel student-course-outline">
@@ -713,7 +821,12 @@ function TestDashboard() {
                           <strong>What you will learn</strong>
                           <ul>
                             {unit.specificLearningOutcomes.filter((outcome) => outcome.description?.trim()).map((outcome) => (
-                              <li key={outcome.id}>{outcome.description}</li>
+                              <li key={outcome.id}>
+                                <span>{outcome.description}</span>
+                                {outcome.assessmentEvidence?.length > 0 && (
+                                  <small>Evidence: {outcome.assessmentEvidence.map((item) => evidenceTypeLabels[item.type] || item.type).join(', ')}</small>
+                                )}
+                              </li>
                             ))}
                           </ul>
                         </div>
@@ -827,14 +940,22 @@ function TestDashboard() {
                         <div className="student-activity-rubric">
                           <strong>How this will be assessed</strong>
                           <ul>{activity.rubricCriteria.map((criterion) => (
-                            <li key={criterion.id}>{criterion.label} · up to {criterion.maxScore} points{criterion.description ? `: ${criterion.description}` : ''}</li>
+                            <li key={criterion.id}>{criterion.label}{criterion.performanceLevels?.length
+                              ? ` · ${criterion.performanceLevels.map((level) => level.label).join(' / ')}`
+                              : ` · up to ${criterion.maxScore} points`}{criterion.description ? `: ${criterion.description}` : ''}</li>
                           ))}</ul>
                         </div>
                       )}
                     </div>
                     <form className="student-activity-form" onSubmit={(event) => submitCourseAssignment(event, activity)}>
+                      <label>Evidence format
+                        <select name="evidenceType" defaultValue={activity.evidenceTypes?.[0] || 'written'}>
+                          {(activity.evidenceTypes?.length ? activity.evidenceTypes : ['written', 'practical', 'project', 'oral', 'audio', 'observation', 'reflection', 'photo', 'video', 'portfolio'])
+                            .map((type) => <option key={type} value={type}>{evidenceTypeLabels[type] || type}</option>)}
+                        </select>
+                      </label>
                       <label>{activity.type === 'Practical Task' ? 'Reflection or observations' : 'Written response'}<textarea name="responseText" rows="3" maxLength="20000" /></label>
-                      <label>Attach evidence (PDF, document, or JPG/PNG/WebP image; up to 15 MB)<input name="file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.jpg,.jpeg,.png,.webp" /></label>
+                      <label>Attach evidence (documents, images, audio, or WebM; up to 15 MB)<input name="file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.jpg,.jpeg,.png,.webp,.mp3,.m4a,.wav,.ogg,.webm,audio/*" /></label>
                       <button className="action-button" type="submit">{activity.type === 'Practical Task' ? 'Submit evidence' : 'Submit assignment'}</button>
                     </form>
                     {studentActivityFeedback[activity.serverId]?.error && <p className="course-storage-error" role="alert">{studentActivityFeedback[activity.serverId].error}</p>}
@@ -845,7 +966,8 @@ function TestDashboard() {
                           <span><strong>Submitted {new Date(submission.submittedAt).toLocaleString()}</strong><small>{submission.status}{submission.grade !== undefined ? ` · ${submission.grade}%` : ''}</small></span>
                           {submission.rubricScores?.map((rubricScore) => {
                             const criterion = (submission.rubricCriteria || []).find((item) => item.id === rubricScore.criterionId);
-                            return criterion ? <small key={rubricScore.criterionId}>{criterion.label}: {rubricScore.score}/{criterion.maxScore}</small> : null;
+                            const level = criterion?.performanceLevels?.find((item) => item.key === rubricScore.levelKey);
+                            return criterion ? <small key={rubricScore.criterionId}>{criterion.label}: {level?.label || `${rubricScore.score}/${criterion.maxScore}`}{level?.description ? ` · ${level.description}` : ''}</small> : null;
                           })}
                           {submission.file && <button className="text-link" type="button" onClick={async () => {
                             try {
@@ -874,13 +996,6 @@ function TestDashboard() {
                 && !visibleSubmissionActivities.length && (
                 <p className="section-empty">There are no {activeActivitySection.toLowerCase()} for this course yet.</p>
               )}
-              {activeActivitySection === 'Quizzes' && !course?.catalogId && (quiz.course === selectedCourse ? (
-                <article className="section-list-item">
-                  <div className="stat-icon stat-purple"><Icon name="check" size={18} /></div>
-                  <div className="section-list-info"><h2>{quiz.title}</h2><p>Practice quiz · No time limit</p></div>
-                  <button className="action-button" onClick={() => setActiveSection('Submissions')} type="button">Open quiz</button>
-                </article>
-              ) : null)}
               {activeActivitySection === 'Quizzes' && liveQuizzes.map((activity) => {
                 const attempts = courseResponses.quizAttempts.filter((attempt) => attempt.activityId === activity.serverId);
                 return (
@@ -924,10 +1039,7 @@ function TestDashboard() {
                   </article>
                 );
               })}
-              {activeActivitySection === 'Quizzes' && !studentCourseActivityLoading && !course?.catalogId && quiz.course !== selectedCourse && !liveQuizzes.length && (
-                <p className="section-empty">There are no quizzes for this course yet.</p>
-              )}
-              {activeActivitySection === 'Quizzes' && !studentCourseActivityLoading && course?.catalogId && !liveQuizzes.length && (
+              {activeActivitySection === 'Quizzes' && !studentCourseActivityLoading && !liveQuizzes.length && (
                 <p className="section-empty">There are no quizzes for this course yet.</p>
               )}
               {activeActivitySection === 'Discussions' && liveDiscussions.map((activity) => {
@@ -992,7 +1104,7 @@ function TestDashboard() {
                 </article>
               ))}
               {!courseMaterials.length && <p className="section-empty">No materials are listed for this course yet.</p>}
-              <p className="demo-note">Downloads are text study resources for this dashboard preview. Video recordings and course-server materials are not connected.</p>
+              <p className="demo-note">Only materials published by your instructor are available here.</p>
             </div>
           )}
           {activeCourseTab === 'Classlist' && (
@@ -1006,29 +1118,15 @@ function TestDashboard() {
             <div className="panel section-list-panel student-course-tab-panel">
               <h2 className="timeline-heading">Course grades</h2>
               {courseAssignments.map((assignment) => {
-                const submitted = submittedAssignments.includes(assignment.id);
                 return (
                   <article className="section-list-item" key={assignment.id}>
-                    <div className={`stat-icon ${submitted ? 'stat-green' : 'stat-purple'}`}><Icon name={submitted ? 'check' : 'upload'} size={18} /></div>
-                    <div className="section-list-info"><h2>{assignment.title}</h2><p>{submitted ? 'Submitted · awaiting instructor feedback' : 'Not submitted'}</p></div>
-                    <span className={`grade-status${submitted ? ' is-submitted' : ''}`}>{submitted ? 'Awaiting review' : 'Not graded'}</span>
+                    <div className="stat-icon stat-purple"><Icon name="upload" size={18} /></div>
+                    <div className="section-list-info"><h2>{assignment.title}</h2><p>Awaiting grading</p></div>
+                    <span className="grade-status">Not graded</span>
                   </article>
                 );
               })}
-              {quiz.course === selectedCourse && (
-                <article className="section-list-item">
-                  <div className={`stat-icon ${quizScore === 100 ? 'stat-green' : 'stat-purple'}`}><Icon name={quizScore === 100 ? 'check' : 'chart'} size={18} /></div>
-                  <div className="section-list-info"><h2>{quiz.title}</h2><p>Practice quiz</p></div>
-                  <span className="grade-status">{quizScore === null ? 'Not taken' : `${quizScore}%`}</span>
-                </article>
-              )}
-              {quiz.course === selectedCourse && quizScore !== null && quizFeedback && (
-                <div className="panel feedback-record">
-                  <strong>Practice quiz feedback</strong>
-                  <p>{quizFeedback}</p>
-                </div>
-              )}
-              {!courseAssignments.length && quiz.course !== selectedCourse && <p className="section-empty">No grades are available for this course yet.</p>}
+              {!courseAssignments.length && <p className="section-empty">No grades are available for this course yet.</p>}
             </div>
           )}
           {activeCourseTab === 'Help' && (
@@ -1044,36 +1142,26 @@ function TestDashboard() {
     }
 
     if (activeSection === 'My courses') {
-      const enrolled = courseCatalog.filter(isEnrolledInCourse);
       return (
         <section className="section-page">
           <div className="section-intro">
             <span className="eyebrow">YOUR ACTIVE LEARNING</span>
-            <h1>My courses</h1>
-            <p>Pick up where you left off, review your progress, or open course materials.</p>
+            <h1>My CBC subjects</h1>
+            <p>Open the subjects you are enrolled in.</p>
           </div>
           {courseApiError && <p className="course-storage-error" role="alert">{courseApiError}</p>}
           {enrollmentApiError && <p className="course-storage-error" role="alert">{enrollmentApiError}</p>}
-          {enrolled.length ? (
-            <div className="section-card-grid">
-              {enrolled.map((course) => {
-                const enrollment = serverEnrollments.find((item) => item.course?.catalogId === course.catalogId);
-                const progress = enrollment?.progress ?? course.progress ?? 0;
-                return (
-                  <article className="section-card enrolled-course-card" key={course.title}>
-                    <div className={`course-cover ${course.color}`}><span>{course.initials}</span></div>
-                    <span className="course-category">{course.category}</span>
-                    <button className="course-title-link" onClick={() => openCourse(course.title)} type="button">{course.title}</button>
-                    <div className="course-progress-label"><span>{progress}% complete</span><span>{Math.ceil((100 - progress) / 10)} lessons left</span></div>
-                    <div className="progress-track"><span className={course.color} style={{ width: `${progress}%` }} /></div>
-                    <button className="action-button" onClick={() => resumeCourse(course.title)} type="button">Quick resume</button>
-                    <button className="text-link" onClick={() => openCourse(course.title)} type="button">View units &amp; topics <Icon name="arrow" size={14} /></button>
-                    <button className="text-link" onClick={() => openCourse(course.title, 'Learning materials')} type="button">View learning materials <Icon name="arrow" size={14} /></button>
-                  </article>
-                );
-              })}
+          {enrolledCbcSubjects.length ? (
+            <div className="student-cbc-subject-grid">
+              {enrolledCbcSubjects.map(({ band, subject, course }) => (
+                <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
+                  <strong>{subject}</strong>
+                  <small>{course.grade ? `Grade ${course.grade}` : band.gradeRange}</small>
+                  <button className="action-button" onClick={() => openCourse(course.title)} type="button">Open subject</button>
+                </article>
+              ))}
             </div>
-          ) : <div className="panel section-empty"><p>You are not enrolled in any courses yet.</p><button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">Explore courses</button></div>}
+          ) : <div className="panel section-empty"><p>You are not enrolled in any CBC courses yet.</p><button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">Explore CBC subjects</button></div>}
         </section>
       );
     }
@@ -1082,29 +1170,42 @@ function TestDashboard() {
       return (
         <section className="section-page">
           <div className="section-intro">
-            <span className="eyebrow">FIND YOUR NEXT SKILL</span>
-            <h1>Explore courses</h1>
-            <p>Browse learning paths and manage your course enrolments.</p>
+            <span className="eyebrow">KENYA CBC CURRICULUM</span>
+            <h1>Explore CBC subjects</h1>
+            <p>Browse your grade-band subjects and open courses published by your instructor.</p>
           </div>
           {courseApiError && <p className="course-storage-error" role="alert">{courseApiError}</p>}
           {enrollmentApiError && <p className="course-storage-error" role="alert">{enrollmentApiError}</p>}
-          <div className="section-card-grid">
-            {exploreCourseCatalog.map((course) => {
-              const isEnrolled = isEnrolledInCourse(course);
-              return (
-                <article className="section-card explore-card" key={course.title}>
-                  <div className={`course-cover ${course.color}`}><span>{course.initials}</span></div>
-                  <span className="course-category">{course.category}</span>
-                  <h2>{course.title}</h2>
-                  <p>{isEnrolled ? `${course.progress}% complete · Continue learning at your own pace.` : 'A practical course with guided lessons and activities.'}</p>
-                  <button className="text-link" onClick={() => openCourse(course.title)} type="button">View units &amp; topics <Icon name="arrow" size={14} /></button>
-                  <button className={`action-button${isEnrolled ? ' secondary' : ''}`} onClick={() => toggleEnrollment(course)} type="button">
-                    {isEnrolled ? 'Enrolled · Remove' : 'Enroll now'}
-                  </button>
-                </article>
-              );
-            })}
-          </div>
+          <section className="student-cbc-catalog" aria-label="CBC subjects">
+            <div className="student-cbc-heading">
+              <div><h2>Kenya CBC subjects</h2><p>{learnerBand ? `Subjects for Grade ${learnerGrade} · ${learnerBand.label}` : 'Browse subjects by grade band'}</p></div>
+            </div>
+            {studentCbcBands.map((band) => (
+              <div className="student-cbc-band" key={band.id}>
+                {!learnerBand && <h3>{band.label}<small>{band.gradeRange}</small></h3>}
+                <div className="student-cbc-subject-grid">
+                  {band.subjects.map((subject) => {
+                    const offerings = getPublishedSubjectCourses(subject);
+                    return (
+                      <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
+                        <strong>{subject}</strong>
+                        <small>{learnerGrade ? `Grade ${learnerGrade}` : band.gradeRange}</small>
+                        {offerings.length ? offerings.map((course) => (
+                          <div className="student-cbc-offering" key={course.catalogId || course.id}>
+                            <small>{course.grade ? `Grade ${course.grade} course` : 'Published course'}</small>
+                            <button className="text-link" type="button" onClick={() => openCourse(course.title)}>Open subject <Icon name="arrow" size={14} /></button>
+                            <button className={`action-button${isEnrolledInCourse(course) ? ' secondary' : ''}`} type="button" onClick={() => toggleEnrollment(course)}>
+                              {isEnrolledInCourse(course) ? 'Enrolled · Remove' : 'Enroll'}
+                            </button>
+                          </div>
+                        )) : <span className="student-cbc-unavailable">No published course yet</span>}
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </section>
         </section>
       );
     }
@@ -1134,13 +1235,14 @@ function TestDashboard() {
                 </article>
               );
             })}
+            {!schedule.length && <p className="section-empty">No classes are scheduled yet.</p>}
           </div>
         </section>
       );
     }
 
     if (activeSection === 'My Portfolio') {
-      const portfolioCourses = serverEnrollmentCatalogIds.map((catalogId) => {
+      const portfolioCourses = cbcEnrollmentCatalogIds.map((catalogId) => {
         const enrollment = serverEnrollments.find((item) => item.course?.catalogId === catalogId);
         const activities = studentCourseActivities[catalogId] || [];
         const activityById = new Map(activities.map((activity) => [activity.serverId, activity]));
@@ -1183,8 +1285,8 @@ function TestDashboard() {
           </div>
           {studentSubmissionPageLoading && <p role="status">Loading your learning portfolio…</p>}
           {studentCourseResponseError && <p className="course-storage-error" role="alert">{studentCourseResponseError}</p>}
-          {!serverEnrollmentCatalogIds.length && (
-            <div className="panel section-empty">Enroll in a course to start building your learning portfolio.</div>
+          {!cbcEnrollmentCatalogIds.length && (
+            <div className="panel section-empty">Enroll in a published CBC course to start building your learning portfolio.</div>
           )}
           {portfolioCourses.map((course) => (
             <section className="panel portfolio-course" key={course.catalogId}>
@@ -1253,8 +1355,8 @@ function TestDashboard() {
     }
 
     if (activeSection === 'Submissions') {
-      if (serverEnrollmentCatalogIds.length) {
-        const enrolledActivities = serverEnrollmentCatalogIds.flatMap((catalogId) => {
+      if (cbcEnrollmentCatalogIds.length) {
+        const enrolledActivities = cbcEnrollmentCatalogIds.flatMap((catalogId) => {
           const enrollment = serverEnrollments.find((item) => item.course?.catalogId === catalogId);
           const activities = studentCourseActivities[catalogId] || [];
           const outcomesById = new Map((enrollment?.course?.units || []).flatMap((unit) => (
@@ -1316,63 +1418,13 @@ function TestDashboard() {
       return (
         <section className="section-page">
           <div className="section-intro">
-            <span className="eyebrow">YOUR COURSEWORK</span>
-            <h1>Quiz &amp; assignment portal</h1>
-            <p>Complete a practice quiz, then upload completed homework for review.</p>
+            <span className="eyebrow">CBC COURSEWORK</span>
+            <h1>Submissions</h1>
+            <p>Activities published by your instructor for your CBC courses will appear here.</p>
           </div>
-          <article className="panel quiz-panel">
-            <div className="panel-heading">
-              <div><h2>{quiz.title}</h2><p>{quiz.course} · Practice quiz · No time limit</p></div>
-              {quizScore !== null && <strong className={`quiz-score${quizScore === 100 ? ' is-correct' : ''}`}>{quizScore}%</strong>}
-            </div>
-            <form onSubmit={submitQuiz}>
-              <fieldset className="quiz-question">
-                <legend>{quiz.question}</legend>
-                {quiz.options.map((option) => (
-                  <label className="quiz-option" key={option}>
-                    <input type="radio" name="practice-quiz" value={option} checked={quizAnswer === option} onChange={(event) => setQuizAnswer(event.target.value)} />
-                    <span>{option}</span>
-                  </label>
-                ))}
-              </fieldset>
-              <button className="action-button" type="submit">Check answer</button>
-              {quizFeedback && <p className={`quiz-feedback${quizScore === 100 ? ' is-correct' : ''}`} role="status">{quizFeedback}</p>}
-            </form>
-          </article>
           <div className="panel section-list-panel">
-            <h2 className="timeline-heading">Assignment dropbox</h2>
-            {assignments.map((assignment) => {
-              const isSubmitted = submittedAssignments.includes(assignment.id);
-              const file = selectedFiles[assignment.id];
-              return (
-                <article className="submission-item" key={assignment.id}>
-                  <div className={`stat-icon ${isSubmitted ? 'stat-green' : 'stat-purple'}`}><Icon name={isSubmitted ? 'check' : 'upload'} size={19} /></div>
-                  <div className="section-list-info">
-                    <h2>{assignment.title}</h2>
-                    <p>{assignment.course} · {assignment.due}</p>
-                    {file && <span className="selected-file">{file.name}</span>}
-                  </div>
-                  <label className="file-picker">
-                    {file ? 'Change file' : 'Choose file'}
-                    <input
-                      accept=".pdf,.doc,.docx,.ppt,.pptx,.zip"
-                      onChange={(event) => {
-                        const selectedFile = event.target.files?.[0];
-                        if (selectedFile) {
-                          setSelectedFiles((current) => ({ ...current, [assignment.id]: selectedFile }));
-                        }
-                      }}
-                      type="file"
-                    />
-                  </label>
-                  <button className="action-button" disabled={!file || isSubmitted} onClick={() => submitAssignment(assignment.id)} type="button">
-                    {isSubmitted ? 'Submitted' : 'Submit'}
-                  </button>
-                </article>
-              );
-            })}
+            <p className="section-empty">There are no submissions or assignments in your CBC courses yet.</p>
           </div>
-          <p className="demo-note">Homework submissions are recorded in this dashboard preview only and are not uploaded to a course server. Quiz feedback is immediate practice feedback.</p>
         </section>
       );
     }
@@ -1414,7 +1466,7 @@ function TestDashboard() {
           <div className="section-intro">
             <span className="eyebrow">LEARN WITH YOUR PEERS</span>
             <h1>Study groups</h1>
-            <p>Join a group to connect with other learners in your courses.</p>
+            <p>Join a group to connect with other CBC learners.</p>
           </div>
           <div className="section-card-grid">
             {studyGroups.map((group) => {
@@ -1437,6 +1489,7 @@ function TestDashboard() {
                 </article>
               );
             })}
+            {!studyGroups.length && <p className="panel section-empty">No CBC study groups are available yet.</p>}
           </div>
         </section>
       );
@@ -1472,8 +1525,8 @@ function TestDashboard() {
           <div className="panel certificates-panel">
             <span className="certificate-placeholder"><Icon name="certificate" size={28} /></span>
             <h2>Your certificates will appear here</h2>
-            <p>Finish all lessons in a course to unlock its certificate. Your current courses are still in progress.</p>
-            <button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">View my courses</button>
+            <p>Finish all lessons in a CBC course to unlock its certificate. Your CBC courses are still in progress.</p>
+            <button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">View CBC subjects</button>
           </div>
         </section>
       );
@@ -1483,7 +1536,7 @@ function TestDashboard() {
   };
 
   return (
-    <div className="student-dashboard" id="overview">
+    <div className={`student-dashboard student-band-${learningBand}`} id="overview">
       <aside className="dashboard-sidebar">
         <a className="dashboard-brand" href="#overview" aria-label="Tusome home">
           <span className="brand-mark">t</span>
@@ -1502,8 +1555,7 @@ function TestDashboard() {
             >
               <Icon name={item.icon} size={19} />
               <span>{item.label}</span>
-              {item.label === 'Explore courses' && <span className="nav-count">{exploreCourseCatalog.length}</span>}
-              {item.label === 'Submissions' && <span className="nav-count">{assignments.length - submittedAssignments.length}</span>}
+              {item.label === 'Explore courses' && <span className="nav-count">{studentCbcBands.reduce((count, band) => count + band.subjects.length, 0)}</span>}
               {item.label === 'Notifications & messages' && <span className="nav-count">{studentMessages.filter((message) => !readMessages.includes(message.id)).length}</span>}
             </button>
           ))}
@@ -1521,7 +1573,7 @@ function TestDashboard() {
           <span>Log out</span>
         </button>
       </aside>
-      <FloatingChatBot courseCount={courseCatalog.filter(isEnrolledInCourse).length} />
+      <FloatingChatBot courseCount={enrolledCbcSubjects.length} />
 
       <main className="dashboard-main">
         <header className="dashboard-topbar">
@@ -1568,6 +1620,25 @@ function TestDashboard() {
 
         <div className="dashboard-content">
           {courseStorageError && <p className="course-storage-error" role="alert">{courseStorageError}</p>}
+          <div className={`student-offline-status${isOnline ? '' : ' is-offline'}`} role="status">
+            <strong>{isOnline ? 'Online' : 'Offline'}</strong>
+            <span>{offlineQueueCount
+              ? `${offlineQueueCount} learner submission${offlineQueueCount === 1 ? '' : 's'} saved on this device and waiting to sync.`
+              : offlineSyncMessage || 'Saved lessons remain available on this device.'}</span>
+            {offlineQueueCount > 0 && isOnline && (
+              <button type="button" className="text-link" onClick={async () => {
+                try {
+                  const result = await syncQueuedSubmissions(learningApi, studentUserId);
+                  setOfflineQueueCount(result.pending);
+                  setOfflineSyncMessage(result.synced ? `${result.synced} item${result.synced === 1 ? '' : 's'} synced.` : '');
+                } catch (error) {
+                  console.error('Manual offline work synchronization failed.', error);
+                  setOfflineSyncError('Work remains saved on this device. Try syncing again.');
+                }
+              }}>Sync now</button>
+            )}
+          </div>
+          {offlineSyncError && <p className="course-storage-error" role="alert">{offlineSyncError}</p>}
           {activeSection !== 'Dashboard' ? (
             <>
               {renderSection()}
@@ -1579,8 +1650,14 @@ function TestDashboard() {
             <div className="welcome-copy">
               <span className="eyebrow">TUESDAY, OCTOBER 14, 2026</span>
               <h1>Good morning, {firstName} <span aria-hidden="true">✦</span></h1>
-              <p>You’re making great progress. Keep up the momentum!</p>
-              <button className="welcome-link" onClick={() => setActiveSection('My courses')} type="button">Continue learning <Icon name="arrow" size={17} /></button>
+              <p>{learningBand === 'lower-primary'
+                ? 'Choose a short activity and ask your teacher or caregiver when you need help.'
+                : learningBand === 'upper-primary'
+                  ? 'Explore your projects, share your ideas, and keep building your learning portfolio.'
+                  : learningBand === 'junior-school'
+                    ? 'Study independently, follow your learning outcomes, and review feedback on your work.'
+                    : 'Your school will assign grade-level learning after your placement is set.'}</p>
+              <button className="welcome-link" onClick={() => setActiveSection('Explore courses')} type="button">Explore CBC subjects <Icon name="arrow" size={17} /></button>
             </div>
             <div className="welcome-art" aria-hidden="true">
               <div className="art-sun" />
@@ -1594,7 +1671,7 @@ function TestDashboard() {
           <section className="stats-grid" aria-label="Learning summary">
             <article className="stat-card">
               <span className="stat-icon stat-purple"><Icon name="book" size={19} /></span>
-              <div><span className="stat-label">Enrolled courses</span><strong>{courseCatalog.filter(isEnrolledInCourse).length}</strong><span className="stat-note">Keep exploring</span></div>
+              <div><span className="stat-label">Enrolled CBC subjects</span><strong>{enrolledCbcSubjects.length}</strong><span className="stat-note">Keep exploring</span></div>
             </article>
             <article className="stat-card">
               <span className="stat-icon stat-blue"><Icon name="clock" size={19} /></span>
@@ -1613,28 +1690,18 @@ function TestDashboard() {
           <div className="dashboard-columns">
             <section className="panel courses-panel" id="courses">
               <div className="panel-heading">
-                <div><h2>My courses</h2><p>Pick up right where you left off.</p></div>
+                <div><h2>My CBC subjects</h2><p>Pick up where you left off.</p></div>
                 <button onClick={() => setActiveSection('My courses')} className="text-link" type="button">View all <Icon name="arrow" size={16} /></button>
               </div>
-              <div className="course-list">
-                {courseCatalog.filter(isEnrolledInCourse).map((course) => {
-                  const enrollment = serverEnrollments.find((item) => item.course?.catalogId === course.catalogId);
-                  const progress = enrollment?.progress ?? course.progress ?? 0;
-                  return (
-                    <article className="course-card" key={course.title}>
-                      <button className="course-card-open" onClick={() => openCourse(course.title)} type="button" aria-label={`Open ${course.title} units and topics`}>
-                        <div className={`course-cover ${course.color}`}><span>{course.initials}</span></div>
-                        <div className="course-info">
-                          <span className="course-category">{course.category}</span>
-                          <h3>{course.title}</h3>
-                          <div className="course-progress-label"><span>{progress}% complete</span><span>{Math.ceil((100 - progress) / 10)} lessons left</span></div>
-                          <div className="progress-track"><span className={course.color} style={{ width: `${progress}%` }} /></div>
-                        </div>
-                      </button>
-                      <button className="course-play" onClick={() => resumeCourse(course.title)} type="button" aria-label={`Quick resume ${course.title}`}><Icon name="play" size={18} /></button>
-                    </article>
-                  );
-                })}
+              <div className="student-cbc-subject-grid">
+                {enrolledCbcSubjects.map(({ band, subject, course }) => (
+                  <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
+                    <strong>{subject}</strong>
+                    <small>{course.grade ? `Grade ${course.grade}` : band.gradeRange}</small>
+                    <button className="text-link" onClick={() => resumeCourse(course.title)} type="button">Continue learning <Icon name="arrow" size={14} /></button>
+                  </article>
+                ))}
+                {!enrolledCbcSubjects.length && <p className="section-empty">Enroll in a published CBC subject to see it here.</p>}
               </div>
             </section>
 
@@ -1650,6 +1717,7 @@ function TestDashboard() {
                     <div className="schedule-info"><h3>{item.title}</h3><span><Icon name="clock" size={14} />{item.time}</span></div>
                   </article>
                 ))}
+                {!schedule.length && <p className="section-empty">No classes are scheduled yet.</p>}
               </div>
               <button onClick={() => setActiveSection('Class sessions')} className="schedule-footer" type="button">Open my schedule <Icon name="arrow" size={16} /></button>
             </section>

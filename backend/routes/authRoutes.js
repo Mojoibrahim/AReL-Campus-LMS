@@ -39,12 +39,6 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 secondName: 100,
                 lastName: 100,
                 preferredName: 100,
-                gender: 50,
-                countryOfOrigin: 100,
-                countryOfResidence: 100,
-                streetOfResidence: 200,
-                countyOfResidence: 100,
-                postalCode: 30,
                 phoneNumber: 30
             };
             const studentDetails = {};
@@ -65,15 +59,8 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 return res.status(409).json({ message: 'This email address is already in use' });
             }
 
-            const dateOfBirthValue = typeof req.body.dateOfBirth === 'string' ? req.body.dateOfBirth.trim() : '';
-            const dateOfBirth = dateOfBirthValue ? new Date(dateOfBirthValue) : null;
-            if (dateOfBirthValue && (Number.isNaN(dateOfBirth.getTime()) || dateOfBirth > new Date())) {
-                return res.status(400).json({ message: 'Enter a valid date of birth' });
-            }
-
             req.user.set(studentDetails);
             req.user.email = email;
-            req.user.dateOfBirth = dateOfBirth;
             const fullName = [studentDetails.firstName, studentDetails.secondName, studentDetails.lastName]
                 .filter(Boolean)
                 .join(' ');
@@ -113,14 +100,10 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 secondName: req.user.secondName,
                 lastName: req.user.lastName,
                 preferredName: req.user.preferredName,
-                dateOfBirth: req.user.dateOfBirth,
-                gender: req.user.gender,
-                countryOfOrigin: req.user.countryOfOrigin,
-                countryOfResidence: req.user.countryOfResidence,
-                streetOfResidence: req.user.streetOfResidence,
-                countyOfResidence: req.user.countyOfResidence,
-                postalCode: req.user.postalCode,
-                phoneNumber: req.user.phoneNumber
+                phoneNumber: req.user.phoneNumber,
+                grade: req.user.grade ?? null,
+                className: req.user.className || '',
+                academicYear: req.user.academicYear || ''
             }
         });
     } catch (error) {
@@ -147,7 +130,7 @@ router.post('/logout', (req, res) => {
 // Admin-Only Routes
 router.get('/admin/users', protect, authorize('admin'), async(req, res) => {
     try {
-        const users = await User.find().select('-password -otp -otpExpiry');
+        const users = await User.find().select('name email phoneNumber role grade className school academicYear classroom enrollmentDate');
         res.status(200).json(users);
     } catch (err) {
         res.status(500).json({ message: 'Failed to fetch users' });
