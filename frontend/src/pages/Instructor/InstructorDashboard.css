@@ -63,17 +63,13 @@
 }
 
 .instructor-brand-mark {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  place-items: center;
-  border-radius: 10px;
-  color: #fff;
-  background: linear-gradient(145deg, #9a87ff, #705ce1);
-  font-size: 22px;
-  font-weight: 800;
-  line-height: 1;
+  display: block;
+  width: 40px;
+  height: 36px;
+  flex: 0 0 40px;
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
 }
 
 .instructor-brand-accent {
@@ -400,9 +396,28 @@
 }
 
 .instructor-content {
-  width: min(100%, 1500px);
-  margin: 0 auto;
-  padding: 30px 36px 22px;
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 30px 36px 22px 20px;
+}
+
+.instructor-overview-layout.is-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 310px);
+  align-items: start;
+  gap: 15px;
+}
+
+.instructor-overview-main,
+.instructor-overview-sidebar {
+  min-width: 0;
+}
+
+.instructor-overview-sidebar {
+  position: sticky;
+  top: 85px;
 }
 
 .instructor-welcome {
@@ -565,6 +580,10 @@ a.instructor-stat-trend:hover {
   grid-template-columns: minmax(0, 1.45fr) minmax(310px, 1fr);
   gap: 15px;
   margin-bottom: 15px;
+}
+
+.instructor-main-grid.instructor-overview-courses-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .instructor-panel {
@@ -1546,13 +1565,21 @@ a.instructor-stat-trend:hover {
 }
 
 @media (max-width: 1120px) {
+  .instructor-overview-layout.is-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .instructor-overview-sidebar {
+    position: static;
+  }
+
   .instructor-sidebar {
     flex-basis: 220px;
   }
 
   .instructor-content {
     padding-right: 23px;
-    padding-left: 23px;
+    padding-left: 20px;
   }
 
   .instructor-topbar {
@@ -1575,7 +1602,7 @@ a.instructor-stat-trend:hover {
 
   .instructor-content {
     padding-right: 17px;
-    padding-left: 17px;
+    padding-left: 20px;
   }
 
   .instructor-topbar {
@@ -1666,11 +1693,10 @@ a.instructor-stat-trend:hover {
   }
 
   .instructor-mobile-brand .instructor-brand-mark {
-    width: 29px;
-    height: 29px;
-    flex-basis: 29px;
+    width: 32px;
+    height: 30px;
+    flex-basis: 32px;
     border-radius: 9px;
-    font-size: 20px;
   }
 
   .instructor-breadcrumb,
@@ -1969,7 +1995,7 @@ a.instructor-stat-trend:hover {
   font: inherit;
 }
 
-.instructor-cbc-catalog {
+.instructor-program-catalog {
   display: grid;
   gap: 10px;
   margin-bottom: 12px;
@@ -1979,37 +2005,35 @@ a.instructor-stat-trend:hover {
   background: #fcfcff;
 }
 
-.instructor-cbc-heading {
+.instructor-program-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
 
-.instructor-cbc-heading h3 {
+.instructor-program-heading h3 {
   margin: 0;
   color: #303b54;
   font-size: 11px;
 }
 
-.instructor-cbc-heading p {
+.instructor-program-heading p {
   margin: 3px 0 0;
   color: #8790a4;
   font-size: 9px;
 }
 
-.instructor-cbc-band-grid,
-.instructor-cbc-subject-grid {
+.instructor-program-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px;
 }
 
-.instructor-cbc-band-card,
-.instructor-cbc-subject-card {
+.instructor-program-card {
   display: grid;
   min-width: 0;
-  gap: 4px;
+  gap: 5px;
   padding: 10px;
   border: 1px solid #edf0f5;
   border-radius: 8px;
@@ -2019,23 +2043,21 @@ a.instructor-stat-trend:hover {
   cursor: pointer;
 }
 
-.instructor-cbc-band-card:hover,
-.instructor-cbc-subject-card:hover,
-.instructor-cbc-band-card:focus-visible,
-.instructor-cbc-subject-card:focus-visible {
+.instructor-program-card:hover,
+.instructor-program-card:focus-visible,
+.instructor-program-card.is-selected {
   border-color: #bdb1ff;
   outline: none;
 }
 
-.instructor-cbc-band-card strong,
-.instructor-cbc-subject-card strong {
+.instructor-program-card strong {
   font-size: 9px;
 }
 
-.instructor-cbc-band-card small,
-.instructor-cbc-subject-card small {
+.instructor-program-card small {
   color: #8790a4;
   font-size: 8px;
+  line-height: 1.4;
 }
 
 .instructor-create-course {
@@ -2755,6 +2777,145 @@ a.instructor-stat-trend:hover {
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
   margin-top: 12px;
+}
+
+.learner-workspace {
+  display: grid;
+  gap: 15px;
+}
+
+.learner-workspace-heading {
+  flex-wrap: wrap;
+}
+
+.learner-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.learner-course-grid,
+.learner-cohort-grid,
+.learner-student-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.learner-course-card,
+.learner-cohort-card,
+.learner-student-card {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 9px;
+  padding: 14px;
+  border: 1px solid #eff0f5;
+  border-radius: 10px;
+  color: #424d65;
+  background: #fff;
+}
+
+.learner-course-card,
+.learner-cohort-card {
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.learner-course-card:hover,
+.learner-cohort-card:hover {
+  border-color: #cfc7f5;
+  box-shadow: 0 5px 14px rgba(58, 48, 119, 0.07);
+  transform: translateY(-1px);
+}
+
+.learner-course-card:focus-visible,
+.learner-cohort-card:focus-visible,
+.learner-tabs button:focus-visible {
+  outline: 2px solid #8e7af0;
+  outline-offset: 2px;
+}
+
+.learner-course-mark,
+.learner-cohort-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 9px;
+  color: #6654c5;
+  background: #f0edff;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.learner-course-card strong,
+.learner-cohort-card strong,
+.learner-student-card strong {
+  color: #39445b;
+  font-size: 11px;
+}
+
+.learner-course-card small,
+.learner-cohort-card small,
+.learner-student-card small,
+.learner-student-card > div > span {
+  color: #929aab;
+  font-size: 9px;
+}
+
+.learner-student-card {
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+}
+
+.learner-student-card > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.learner-student-card .instructor-progress-track {
+  grid-column: 2;
+  width: 100%;
+}
+
+.learner-tabs {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid #eff0f5;
+}
+
+.learner-tabs button {
+  flex: 0 0 auto;
+  padding: 9px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #737d91;
+  background: transparent;
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.learner-tabs button.is-active {
+  border-bottom-color: #7661e8;
+  color: #6654c5;
+  font-weight: 700;
+}
+
+.learner-tab-panel {
+  min-width: 0;
+  padding-top: 14px;
+}
+
+.learner-tab-panel .learner-activity-panel,
+.learner-tab-panel .at-risk-alerts {
+  margin-top: 0;
 }
 
 .instructor-grade-card {

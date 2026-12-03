@@ -1,30 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import FloatingChatBot from '../../components/FloatingChatBot';
+import ClassSessionCalendar, { classSessionStorageKey } from '../../components/ClassSessionCalendar';
 import ProfileEditor from '../../components/ProfileEditor';
-import { cbcLearningBands, getCbcBandForGrade, isCbcSubjectCourse } from '../../utils/cbcCurriculum';
-import { courseCatalogStorageKey, normalizeCourseHierarchy, readStoredArray, writeStoredArray } from '../../utils/courseCatalog';
-import learningApi, { getLearningApiError } from '../../utils/learningApi';
+import { academyCourses, courseCatalogStorageKey, isAcademyCourse, normalizeCourseHierarchy, readStoredArray, writeStoredArray } from '../../utils/courseCatalog';
+import learningApi, {
+  getAllPages,
+  getLearningApiError,
+} from '../../utils/learningApi';
 import './InstructorDashboard.css';
 
 const initialCourses = [];
 
 const initialSubmissions = [
-  { id: 1, learner: 'Joyce Muthoni', initials: 'JM', courseId: 'mathematics-grade-1', cohort: 'Cohort A', assignment: 'Grade 1 Mathematics number patterns', submitted: '12 min ago', submittedAt: new Date(Date.now() - 12 * 60 * 1000), status: 'Needs review', onTime: true, color: 'peach' },
-  { id: 2, learner: 'Daniel Omondi', initials: 'DO', courseId: 'science-grade-4', cohort: 'Cohort B', assignment: 'Grade 4 Science & Technology observation', submitted: '38 min ago', submittedAt: new Date(Date.now() - 38 * 60 * 1000), status: 'Needs review', onTime: false, color: 'blue' },
-  { id: 3, learner: 'Alice Wambui', initials: 'AW', courseId: 'social-studies-grade-4', cohort: 'Cohort A', assignment: 'Grade 4 Social Studies project', submitted: '1 hr ago', submittedAt: new Date(Date.now() - 60 * 60 * 1000), status: 'Reviewed', onTime: true, color: 'green' },
-  { id: 4, learner: 'Brian Kamau', initials: 'BK', courseId: 'english-grade-1', cohort: 'Cohort B', assignment: 'Grade 1 English oral activity', submitted: 'Yesterday', submittedAt: new Date(Date.now() - 24 * 60 * 60 * 1000), status: 'Needs review', onTime: false, color: 'purple' },
+  { id: 1, learner: 'Joyce Muthoni', initials: 'JM', courseId: 'full-stack-development', cohort: 'Cohort A', assignment: 'Build a responsive portfolio', submitted: '12 min ago', submittedAt: new Date(Date.now() - 12 * 60 * 1000), status: 'Needs review', onTime: true, color: 'peach' },
+  { id: 2, learner: 'Daniel Omondi', initials: 'DO', courseId: 'ai-engineering', cohort: 'Cohort B', assignment: 'Prototype an AI assistant', submitted: '38 min ago', submittedAt: new Date(Date.now() - 38 * 60 * 1000), status: 'Needs review', onTime: false, color: 'blue' },
+  { id: 3, learner: 'Alice Wambui', initials: 'AW', courseId: 'data-analysis', cohort: 'Cohort A', assignment: 'Explore a public dataset', submitted: '1 hr ago', submittedAt: new Date(Date.now() - 60 * 60 * 1000), status: 'Reviewed', onTime: true, color: 'green' },
+  { id: 4, learner: 'Brian Kamau', initials: 'BK', courseId: 'cyber-security', cohort: 'Cohort B', assignment: 'Review account security settings', submitted: 'Yesterday', submittedAt: new Date(Date.now() - 24 * 60 * 60 * 1000), status: 'Needs review', onTime: false, color: 'purple' },
 ];
 
 const learners = [
-  { name: 'Joyce Muthoni', email: 'joyce.muthoni@example.com', grade: 'Grade 1', initials: 'JM', courseId: 'mathematics-grade-1', course: 'Grade 1 Mathematics', progress: 92, activity: 'Today', activityDays: 0, videoCompletion: 96, discussions: 4, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 84, 92, 91], color: 'peach' },
-  { name: 'Daniel Omondi', email: 'daniel.omondi@example.com', grade: 'Grade 4', initials: 'DO', courseId: 'science-grade-4', course: 'Grade 4 Science & Technology', progress: 68, activity: 'Today', activityDays: 0, videoCompletion: 72, discussions: 2, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [100, 78, 64, 30], color: 'blue' },
-  { name: 'Alice Wambui', email: 'alice.wambui@example.com', grade: 'Grade 4', initials: 'AW', courseId: 'social-studies-grade-4', course: 'Grade 4 Social Studies', progress: 54, activity: 'Yesterday', activityDays: 1, videoCompletion: 49, discussions: 1, failedQuizAttempts: 0, overdueAssignments: 1, moduleProgress: [100, 65, 40, 11], color: 'green' },
-  { name: 'Brian Kamau', email: 'brian.kamau@example.com', grade: 'Grade 1', initials: 'BK', courseId: 'english-grade-1', course: 'Grade 1 English', progress: 31, activity: '8 days ago', activityDays: 8, videoCompletion: 28, discussions: 0, failedQuizAttempts: 2, overdueAssignments: 2, moduleProgress: [80, 35, 0, 0], color: 'purple' },
-  { name: 'Amina Hassan', email: 'amina.hassan@example.com', grade: 'Grade 1', initials: 'AH', courseId: 'kiswahili-grade-1', course: 'Grade 1 Kiswahili', progress: 76, activity: 'Yesterday', activityDays: 1, videoCompletion: 81, discussions: 3, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 70, 65, 50], color: 'blue' },
-  { name: 'Peter Mwangi', email: 'peter.mwangi@example.com', grade: 'Grade 1', initials: 'PM', courseId: 'environmental-activities-grade-1', course: 'Grade 1 Environmental Activities', progress: 61, activity: '2 days ago', activityDays: 2, videoCompletion: 58, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [90, 60, 42, 30], color: 'green' },
-  { name: 'Faith Njeri', email: 'faith.njeri@example.com', grade: 'Grade 4', initials: 'FN', courseId: 'ksl-grade-4', course: 'Grade 4 KSL', progress: 83, activity: 'Today', activityDays: 0, videoCompletion: 88, discussions: 5, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 92, 80, 60], color: 'peach' },
-  { name: 'Kevin Otieno', email: 'kevin.otieno@example.com', grade: 'Grade 4', initials: 'KO', courseId: 'agriculture-grade-4', course: 'Grade 4 Agriculture & Nutrition', progress: 42, activity: '3 days ago', activityDays: 3, videoCompletion: 40, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 1, moduleProgress: [100, 55, 20, 0], color: 'purple' },
+  { name: 'Joyce Muthoni', email: 'joyce.muthoni@example.com', cohort: 'Cohort A', initials: 'JM', courseId: 'full-stack-development', course: 'Full-stack Development', progress: 92, activity: 'Today', activityDays: 0, videoCompletion: 96, discussions: 4, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 84, 92, 91], color: 'peach' },
+  { name: 'Daniel Omondi', email: 'daniel.omondi@example.com', cohort: 'Cohort B', initials: 'DO', courseId: 'ai-engineering', course: 'AI Engineering', progress: 68, activity: 'Today', activityDays: 0, videoCompletion: 72, discussions: 2, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [100, 78, 64, 30], color: 'blue' },
+  { name: 'Alice Wambui', email: 'alice.wambui@example.com', cohort: 'Cohort A', initials: 'AW', courseId: 'data-analysis', course: 'Data Analysis', progress: 54, activity: 'Yesterday', activityDays: 1, videoCompletion: 49, discussions: 1, failedQuizAttempts: 0, overdueAssignments: 1, moduleProgress: [100, 65, 40, 11], color: 'green' },
+  { name: 'Brian Kamau', email: 'brian.kamau@example.com', cohort: 'Cohort B', initials: 'BK', courseId: 'cyber-security', course: 'Cyber Security', progress: 31, activity: '8 days ago', activityDays: 8, videoCompletion: 28, discussions: 0, failedQuizAttempts: 2, overdueAssignments: 2, moduleProgress: [80, 35, 0, 0], color: 'purple' },
+  { name: 'Amina Hassan', email: 'amina.hassan@example.com', cohort: 'Cohort A', initials: 'AH', courseId: 'data-annotation', course: 'Data Annotation', progress: 76, activity: 'Yesterday', activityDays: 1, videoCompletion: 81, discussions: 3, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 70, 65, 50], color: 'blue' },
+  { name: 'Peter Mwangi', email: 'peter.mwangi@example.com', cohort: 'Cohort B', initials: 'PM', courseId: 'machine-learning', course: 'Machine Learning', progress: 61, activity: '2 days ago', activityDays: 2, videoCompletion: 58, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 0, moduleProgress: [90, 60, 42, 30], color: 'green' },
+  { name: 'Faith Njeri', email: 'faith.njeri@example.com', cohort: 'Cohort B', initials: 'FN', courseId: 'ai-engineering', course: 'AI Engineering', progress: 83, activity: 'Today', activityDays: 0, videoCompletion: 88, discussions: 5, failedQuizAttempts: 0, overdueAssignments: 0, moduleProgress: [100, 92, 80, 60], color: 'peach' },
+  { name: 'Kevin Otieno', email: 'kevin.otieno@example.com', cohort: 'Cohort A', initials: 'KO', courseId: 'full-stack-development', course: 'Full-stack Development', progress: 42, activity: '3 days ago', activityDays: 3, videoCompletion: 40, discussions: 1, failedQuizAttempts: 1, overdueAssignments: 1, moduleProgress: [100, 55, 20, 0], color: 'purple' },
 ];
 
 const getUpcomingDate = (days, hour) => {
@@ -35,19 +38,19 @@ const getUpcomingDate = (days, hour) => {
 };
 
 const sessions = [
-  { date: getUpcomingDate(0, 14), title: 'Grade 1 Mathematics: live Q&A', courseId: 'mathematics-grade-1', color: 'violet' },
-  { date: getUpcomingDate(2, 10), title: 'Grade 4 Science & Technology: inquiry session', courseId: 'science-grade-4', color: 'blue' },
-  { date: getUpcomingDate(5, 13), title: 'Grade 4 Social Studies: group discussion', courseId: 'social-studies-grade-4', color: 'amber' },
+  { date: getUpcomingDate(0, 14), title: 'Full-stack Development: live Q&A', courseId: 'full-stack-development', color: 'violet' },
+  { date: getUpcomingDate(2, 10), title: 'AI Engineering: project clinic', courseId: 'ai-engineering', color: 'blue' },
+  { date: getUpcomingDate(5, 13), title: 'Data Analysis: group discussion', courseId: 'data-analysis', color: 'amber' },
 ];
 
 const pastSessions = [
-  { date: getUpcomingDate(-3, 14), title: 'Grade 1 English: learner clinic', courseId: 'english-grade-1', recording: 'Recording unavailable' },
-  { date: getUpcomingDate(-7, 10), title: 'Grade 4 Science & Technology: inquiry review', courseId: 'science-grade-4', recording: 'Recording unavailable' },
+  { date: getUpcomingDate(-3, 14), title: 'Data Annotation: learner clinic', courseId: 'data-annotation', recording: 'Recording unavailable' },
+  { date: getUpcomingDate(-7, 10), title: 'Cyber Security: project review', courseId: 'cyber-security', recording: 'Recording unavailable' },
 ];
 
 const initialDiscussions = [
-  { id: 1, course: 'Grade 1 Mathematics', author: 'Joyce Muthoni', message: 'Could you explain another way to group these numbers?', status: 'Open', flagged: false, cohort: 'Cohort A' },
-  { id: 2, course: 'Grade 4 Science & Technology', author: 'Daniel Omondi', message: 'I shared my observation in the class discussion.', status: 'Pending approval', flagged: true, cohort: 'Cohort B' },
+  { id: 1, course: 'Full-stack Development', author: 'Joyce Muthoni', message: 'Could you explain another way to structure this component?', status: 'Open', flagged: false, cohort: 'Cohort A' },
+  { id: 2, course: 'Cyber Security', author: 'Daniel Omondi', message: 'I shared my security checklist in the class discussion.', status: 'Pending approval', flagged: true, cohort: 'Cohort B' },
 ];
 
 const sampleRevenue = [
@@ -63,7 +66,7 @@ const sampleTransactions = [
 ];
 
 const learnerActivity = [
-  { learner: 'Joyce Muthoni', activity: 'Completed Grade 1 Mathematics activity', time: 'Today · 9:42 AM', kind: 'Activity' },
+  { learner: 'Joyce Muthoni', activity: 'Completed a Full-stack Development activity', time: 'Today · 9:42 AM', kind: 'Activity' },
   { learner: 'Daniel Omondi', activity: 'Posted a question in course Q&A', time: 'Today · 8:16 AM', kind: 'Discussion' },
   { learner: 'Alice Wambui', activity: 'Signed in and resumed module 2', time: 'Yesterday · 4:30 PM', kind: 'Login' },
   { learner: 'Brian Kamau', activity: 'Last recorded course activity', time: '8 days ago', kind: 'Login' },
@@ -165,6 +168,7 @@ const quickTools = [
 
 const courseActivitiesStorageKey = 'tusometec_instructor_course_activities';
 const courseAttendanceStorageKey = 'tusometec_instructor_course_attendance';
+const learnerCohortsStorageKey = 'tusometec_instructor_learner_cohorts';
 
 const formatAttendanceDate = (date) => (
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -404,7 +408,6 @@ function CourseCurriculumEditor({ course, classrooms = [], classroomError = '', 
       <strong>Curriculum source and version</strong>
       <div className="course-curriculum-metadata">
         {[
-          ['framework', 'Framework'],
           ['authority', 'Curriculum authority'],
           ['version', 'Design version'],
           ['sourceReference', 'Source reference'],
@@ -415,7 +418,7 @@ function CourseCurriculumEditor({ course, classrooms = [], classroomError = '', 
             <input
               maxLength={field === 'sourceReference' ? 500 : field === 'sourceUrl' ? 2048 : field === 'license' ? 200 : 100}
               type={field === 'sourceUrl' ? 'url' : 'text'}
-              value={course.curriculum?.[field] || (field === 'framework' ? 'CBC' : '')}
+              value={course.curriculum?.[field] || ''}
               onChange={(event) => updateCourse(course.id, {
                 curriculum: { ...(course.curriculum || {}), [field]: event.target.value },
               })}
@@ -441,7 +444,7 @@ function CourseCurriculumEditor({ course, classrooms = [], classroomError = '', 
         >
           {availableClassrooms.map((classroom) => (
             <option key={classroom.id} value={classroom.id}>
-              {classroom.schoolName} · Grade {classroom.grade} {classroom.stream} · {classroom.academicYear}
+              {classroom.schoolName} · Cohort {classroom.grade} {classroom.stream} · {classroom.academicYear}
             </option>
           ))}
         </select>
@@ -630,15 +633,27 @@ function CourseCurriculumEditor({ course, classrooms = [], classroomError = '', 
 
 function InstructorDashboard() {
   const navigate = useNavigate();
-  const { grade: gradeParam } = useParams();
+  const { grade: cohortParam } = useParams();
   const [activeNav, setActiveNav] = useState('Overview');
   const [activeSection, setActiveSection] = useState('overview');
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [activeCourseTab, setActiveCourseTab] = useState('overview');
-  const [gradePages, setGradePages] = useState({});
+  const [selectedLearnerCourseId, setSelectedLearnerCourseId] = useState(null);
+  const [selectedLearnerCohort, setSelectedLearnerCohort] = useState(null);
+  const [learnerTab, setLearnerTab] = useState('students');
+  const [learnerCohortsByCourse, setLearnerCohortsByCourse] = useState(() => {
+    const storedCohorts = readStoredObject(learnerCohortsStorageKey);
+    return Object.entries(storedCohorts).reduce((cohortsByCourse, [courseId, cohorts]) => {
+      cohortsByCourse[courseId] = Array.isArray(cohorts)
+        ? cohorts.filter((cohort) => typeof cohort === 'string' && cohort.trim())
+        : [];
+      return cohortsByCourse;
+    }, {});
+  });
+  const [learnerCohortSaveError, setLearnerCohortSaveError] = useState('');
   const [search, setSearch] = useState('');
   const [courses, setCourses] = useState(() => readStoredArray(courseCatalogStorageKey, initialCourses)
-    .filter(isCbcSubjectCourse)
+    .filter(isAcademyCourse)
     .map(normalizeCourseHierarchy));
   const [courseSaveError, setCourseSaveError] = useState('');
   const [courseServerError, setCourseServerError] = useState('');
@@ -652,10 +667,6 @@ function InstructorDashboard() {
   const [coursePage, setCoursePage] = useState(1);
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseCategory, setNewCourseCategory] = useState('');
-  const [newCourseGrade, setNewCourseGrade] = useState('');
-  const [newCourseSubject, setNewCourseSubject] = useState('');
-  const [newCourseLearningArea, setNewCourseLearningArea] = useState('');
-  const [selectedCurriculumBand, setSelectedCurriculumBand] = useState(null);
   const [submissions, setSubmissions] = useState(initialSubmissions);
   const [submissionCourseFilter, setSubmissionCourseFilter] = useState('all');
   const [submissionCohortFilter, setSubmissionCohortFilter] = useState('all');
@@ -679,11 +690,14 @@ function InstructorDashboard() {
   const [courseAttendanceServerError, setCourseAttendanceServerError] = useState('');
   const [attendancePeriod, setAttendancePeriod] = useState('week');
   const [attendanceDate, setAttendanceDate] = useState(() => formatAttendanceDate(new Date()));
+  const [learnerAttendanceDate, setLearnerAttendanceDate] = useState(() => formatAttendanceDate(new Date()));
   const [courseActivities, setCourseActivities] = useState(() => readStoredObject(courseActivitiesStorageKey));
   const [courseActivitySaveError, setCourseActivitySaveError] = useState('');
   const [courseActivityServerError, setCourseActivityServerError] = useState('');
   const [courseActivityResponses, setCourseActivityResponses] = useState({});
+  const [courseActivityResponsesPagination, setCourseActivityResponsesPagination] = useState({});
   const [courseActivityResponsesLoaded, setCourseActivityResponsesLoaded] = useState({});
+  const [loadingMoreCourseResponses, setLoadingMoreCourseResponses] = useState({});
   const [courseActivityResponsesError, setCourseActivityResponsesError] = useState('');
   const [discussionReplyMessage, setDiscussionReplyMessage] = useState({});
   const [studentPreviewActive, setStudentPreviewActive] = useState(false);
@@ -699,7 +713,28 @@ function InstructorDashboard() {
   const [activityRubricCriteria, setActivityRubricCriteria] = useState([]);
   const [activityQuizQuestions, setActivityQuizQuestions] = useState(() => [createBlankQuizQuestion()]);
   const [activityMessage, setActivityMessage] = useState('');
-  const [liveSessions, setLiveSessions] = useState([]);
+  const [liveSessions, setLiveSessions] = useState(() => readStoredArray(classSessionStorageKey)
+    .filter((session) => session && typeof session === 'object'));
+  const [sessionStorageError, setSessionStorageError] = useState('');
+  useEffect(() => {
+    try {
+      writeStoredArray(classSessionStorageKey, liveSessions);
+      setSessionStorageError('');
+    } catch (error) {
+      console.error('Could not save instructor class sessions.', error);
+      setSessionStorageError('Class sessions could not be saved in this browser.');
+    }
+  }, [liveSessions]);
+  useEffect(() => {
+    const handleSessionStorage = (event) => {
+      if (event.key === classSessionStorageKey) {
+        setLiveSessions(readStoredArray(classSessionStorageKey)
+          .filter((session) => session && typeof session === 'object'));
+      }
+    };
+    window.addEventListener('storage', handleSessionStorage);
+    return () => window.removeEventListener('storage', handleSessionStorage);
+  }, []);
   const [sessionTitle, setSessionTitle] = useState('');
   const [sessionCourse, setSessionCourse] = useState(courses[0]?.id || '');
   const [sessionTime, setSessionTime] = useState('');
@@ -719,7 +754,7 @@ function InstructorDashboard() {
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [announcements, setAnnouncements] = useState([
     { id: 1, title: 'Welcome to the new learning term!', time: 'Sample · Posted Oct 10', audience: 'All learners', status: 'Sent' },
-    { id: 2, title: 'Remember to submit your weekly reflection.', time: 'Sample · Posted Oct 8', audience: 'CBC learners', status: 'Sent' },
+    { id: 2, title: 'Remember to submit your weekly reflection.', time: 'Sample · Posted Oct 8', audience: 'All learners', status: 'Sent' },
   ]);
   const [profileSettings, setProfileSettings] = useState(() => {
     const settings = readStoredObject('instructor_dashboard_settings');
@@ -760,6 +795,23 @@ function InstructorDashboard() {
       .filter((session) => new Date(session.time) >= new Date())
       .map((session) => ({ ...session, date: new Date(session.time), course: courseTitle(session.courseId) })),
   ].sort((first, second) => first.date - second.date);
+  const calendarSessions = [
+    ...sessions.map((session, index) => ({
+      ...session,
+      id: `upcoming-${index}`,
+      course: courseTitle(session.courseId),
+    })),
+    ...pastSessions.map((session, index) => ({
+      ...session,
+      id: `past-${index}`,
+      course: courseTitle(session.courseId),
+    })),
+    ...liveSessions.map((session) => ({
+      ...session,
+      date: new Date(session.time),
+      course: courseTitle(session.courseId),
+    })),
+  ].filter((session) => !Number.isNaN(session.date.getTime()));
   const nextSession = upcomingSessions[0];
   const flaggedLearners = learners.filter((learner) => (
     learner.activityDays >= 7
@@ -767,8 +819,56 @@ function InstructorDashboard() {
     || learner.overdueAssignments > 0
     || learner.progress < 40
   ));
-  const learnerGrades = [...new Set(learners.map((learner) => learner.grade))];
-  const selectedGrade = learnerGrades.find((grade) => grade.toLowerCase().replace(/\s+/g, '-') === gradeParam) || null;
+  const learnerCohorts = [...new Set(learners.map((learner) => learner.cohort))];
+  const selectedCohort = learnerCohorts.find((cohort) => cohort.toLowerCase().replace(/\s+/g, '-') === cohortParam) || null;
+  const learnerCourses = useMemo(() => {
+    const availableCourses = new Map(courses.filter((course) => course.id).map((course) => [course.id, course]));
+    learners.forEach((learner) => {
+      if (!availableCourses.has(learner.courseId)) {
+        availableCourses.set(learner.courseId, { id: learner.courseId, title: learner.course });
+      }
+    });
+    return [...availableCourses.values()].map((course) => ({
+      ...course,
+      learnerCount: course.catalogId && courseRosterLoaded[course.catalogId]
+        ? (courseRosters[course.catalogId] || []).length
+        : learners.filter((learner) => learner.courseId === course.id).length,
+    }));
+  }, [courseRosterLoaded, courseRosters, courses]);
+  const selectedLearnerCourse = learnerCourses.find((course) => course.id === selectedLearnerCourseId) || null;
+  const selectedLearnerCourseCohorts = selectedLearnerCourse
+    ? [...new Set([
+      ...learners.filter((learner) => learner.courseId === selectedLearnerCourse.id).map((learner) => learner.cohort),
+      ...(learnerCohortsByCourse[selectedLearnerCourse.id] || []),
+    ])].filter(Boolean).concat(
+      learners.some((learner) => learner.courseId === selectedLearnerCourse.id)
+        || (learnerCohortsByCourse[selectedLearnerCourse.id] || []).length
+        ? []
+        : ['Cohort A'],
+    )
+    : [];
+  const selectedLearnerRoster = selectedLearnerCourse
+    ? (
+      selectedLearnerCourse.catalogId && courseRosterLoaded[selectedLearnerCourse.catalogId]
+        ? courseRosters[selectedLearnerCourse.catalogId] || []
+        : learners.filter((learner) => learner.courseId === selectedLearnerCourse.id)
+    ).map((learner) => ({
+      ...learner,
+      course: learner.course || selectedLearnerCourse.title,
+      courseId: selectedLearnerCourse.id,
+      cohort: learner.cohort || selectedLearnerCourseCohorts[0] || 'Cohort A',
+    }))
+    : [];
+  const selectedLearnerCohortStudents = selectedLearnerRoster.filter((learner) => learner.cohort === selectedLearnerCohort);
+  const selectedLearnerAtRisk = selectedLearnerCohortStudents.filter((learner) => (
+    learner.activityDays >= 7
+    || learner.failedQuizAttempts > 0
+    || learner.overdueAssignments > 0
+    || learner.progress < 40
+  ));
+  const selectedLearnerActivities = learnerActivity.filter((item) => (
+    selectedLearnerCohortStudents.some((learner) => learner.name === item.learner)
+  ));
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) || null;
   const instructorPreviewId = user._id || user.id || user.email || 'instructor';
   const studentPreviewStorageKeys = selectedCourse
@@ -780,6 +880,12 @@ function InstructorDashboard() {
   const selectedCourseResponses = selectedCourse?.catalogId
     ? courseActivityResponses[selectedCourse.catalogId] || { submissions: [], quizAttempts: [], discussionPosts: [] }
     : null;
+  const selectedCourseResponsePagination = selectedCourse?.catalogId
+    ? courseActivityResponsesPagination[selectedCourse.catalogId]
+    : null;
+  const hasMoreCourseResponses = selectedCourseResponsePagination
+    ? Object.values(selectedCourseResponsePagination).some((item) => item.hasNextPage)
+    : false;
   const hasServerRoster = selectedCourse?.catalogId && courseRosterLoaded[selectedCourse.catalogId];
   const selectedCourseLearners = selectedCourse
     ? hasServerRoster
@@ -859,14 +965,17 @@ function InstructorDashboard() {
     () => getAttendanceDates(attendanceDate, attendancePeriod),
     [attendanceDate, attendancePeriod],
   );
-  const learnersPerGradePage = 2;
+  const learnerAttendanceDates = useMemo(
+    () => getAttendanceDates(learnerAttendanceDate, 'week'),
+    [learnerAttendanceDate],
+  );
   useEffect(() => {
     let active = true;
     if (!localStorage.getItem('jwt_token')) return () => { active = false; };
-    learningApi.get('/api/schools/classrooms')
-      .then(({ data }) => {
+    getAllPages('/api/schools/classrooms', 'classrooms')
+      .then((classrooms) => {
         if (active) {
-          setAssignedClassrooms(Array.isArray(data.classrooms) ? data.classrooms : []);
+          setAssignedClassrooms(classrooms);
           setClassroomLoadError('');
         }
       })
@@ -903,14 +1012,14 @@ function InstructorDashboard() {
     setStudentPreviewCourseId(selectedCourseId);
   }, [instructorPreviewId, selectedCourseId]);
   useEffect(() => {
-    if (!gradeParam) return;
-    if (!selectedGrade) {
+    if (!cohortParam) return;
+    if (!selectedCohort) {
       navigate('/instructor/dashboard', { replace: true });
       return;
     }
     setActiveSection('learners');
     setActiveNav('Learners');
-  }, [gradeParam, navigate, selectedGrade]);
+  }, [cohortParam, navigate, selectedCohort]);
   useEffect(() => {
     try {
       writeStoredArray(courseCatalogStorageKey, courses);
@@ -924,7 +1033,7 @@ function InstructorDashboard() {
     const syncCourseCatalog = (event) => {
       if (event.key === courseCatalogStorageKey) {
         setCourses(readStoredArray(courseCatalogStorageKey, initialCourses)
-          .filter(isCbcSubjectCourse)
+          .filter(isAcademyCourse)
           .map(normalizeCourseHierarchy));
       }
     };
@@ -938,15 +1047,15 @@ function InstructorDashboard() {
       return () => { active = false; };
     }
 
-    learningApi.get('/api/learning/courses/mine')
-      .then(({ data }) => {
+    getAllPages('/api/learning/courses/mine', 'courses')
+      .then((remoteCourses) => {
         if (!active) return;
-        const remoteCourses = Array.isArray(data.courses) ? data.courses.filter(isCbcSubjectCourse) : [];
+        const academyRemoteCourses = remoteCourses.filter(isAcademyCourse);
         setCourses((current) => {
           const localById = new Map(current.map((course) => [course.id, course]));
           const localByTitle = new Map(current.map((course) => [course.title.trim().toLowerCase(), course]));
           const remoteIds = new Set();
-          const synced = remoteCourses.map((course) => {
+          const synced = academyRemoteCourses.map((course) => {
             const local = localById.get(course.id) || localByTitle.get(course.title.trim().toLowerCase());
             const id = local?.id || course.id;
             remoteIds.add(id);
@@ -1034,7 +1143,9 @@ function InstructorDashboard() {
     let active = true;
     const catalogId = selectedCourse.catalogId;
     setCourseActivityResponsesLoaded((current) => ({ ...current, [catalogId]: false }));
-    learningApi.get(`/api/learning/courses/${encodeURIComponent(catalogId)}/activity-responses`)
+    learningApi.get(`/api/learning/courses/${encodeURIComponent(catalogId)}/activity-responses`, {
+      params: { page: 1, limit: 50 },
+    })
       .then(({ data }) => {
         if (!active) return;
         setCourseActivityResponses((current) => ({
@@ -1044,6 +1155,10 @@ function InstructorDashboard() {
             quizAttempts: Array.isArray(data.quizAttempts) ? data.quizAttempts : [],
             discussionPosts: Array.isArray(data.discussionPosts) ? data.discussionPosts : [],
           },
+        }));
+        setCourseActivityResponsesPagination((current) => ({
+          ...current,
+          [catalogId]: data.pagination || {},
         }));
         setCourseActivityResponsesLoaded((current) => ({ ...current, [catalogId]: true }));
         setCourseActivityResponsesError('');
@@ -1057,6 +1172,43 @@ function InstructorDashboard() {
       });
     return () => { active = false; };
   }, [activeCourseTab, selectedCourse?.catalogId, selectedCourse?.id]);
+
+  const loadMoreCourseResponses = async () => {
+    const catalogId = selectedCourse?.catalogId;
+    const pagination = catalogId ? courseActivityResponsesPagination[catalogId] : null;
+    if (!catalogId || !pagination || loadingMoreCourseResponses[catalogId]) return;
+
+    const metadata = Object.values(pagination);
+    if (!metadata.some((item) => item.hasNextPage)) return;
+    const page = Math.max(...metadata.map((item) => item.page || 1)) + 1;
+    setLoadingMoreCourseResponses((current) => ({ ...current, [catalogId]: true }));
+    try {
+      const { data } = await learningApi.get(`/api/learning/courses/${encodeURIComponent(catalogId)}/activity-responses`, {
+        params: { page, limit: 50 },
+      });
+      setCourseActivityResponses((current) => {
+        const existing = current[catalogId] || { submissions: [], quizAttempts: [], discussionPosts: [] };
+        return {
+          ...current,
+          [catalogId]: {
+            submissions: [...existing.submissions, ...(data.submissions || [])],
+            quizAttempts: [...existing.quizAttempts, ...(data.quizAttempts || [])],
+            discussionPosts: [...existing.discussionPosts, ...(data.discussionPosts || [])],
+          },
+        };
+      });
+      setCourseActivityResponsesPagination((current) => ({
+        ...current,
+        [catalogId]: data.pagination || {},
+      }));
+      setCourseActivityResponsesError('');
+    } catch (error) {
+      console.error('Could not load more course activity responses.', error);
+      setCourseActivityResponsesError(getLearningApiError(error, 'More course responses could not be loaded.'));
+    } finally {
+      setLoadingMoreCourseResponses((current) => ({ ...current, [catalogId]: false }));
+    }
+  };
   useEffect(() => {
     if (!localStorage.getItem('jwt_token')) return undefined;
     const syncedCourses = courses.filter((course) => course.catalogId);
@@ -1169,6 +1321,15 @@ function InstructorDashboard() {
       setCourseAttendanceSaveError('Attendance changes could not be saved in this browser.');
     }
   }, [courseAttendance]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(learnerCohortsStorageKey, JSON.stringify(learnerCohortsByCourse));
+      setLearnerCohortSaveError('');
+    } catch (error) {
+      console.error('Could not save instructor learner cohorts to browser storage.', error);
+      setLearnerCohortSaveError('Cohorts could not be saved in this browser.');
+    }
+  }, [learnerCohortsByCourse]);
   const filteredDiscussions = discussions.filter((discussion) => (
     discussionFilter === 'all'
     || (discussionFilter === 'flagged' && discussion.flagged)
@@ -1287,20 +1448,17 @@ function InstructorDashboard() {
   const createCourse = (event) => {
     event.preventDefault();
     const title = newCourseTitle.trim();
-    const gradeBand = getCbcBandForGrade(newCourseGrade);
-    const category = newCourseCategory.trim() || (gradeBand ? `CBC · ${gradeBand.label}` : '');
-    if (!title || !category) return;
-    if (newCourseSubject && (!gradeBand || !gradeBand.subjects.includes(newCourseSubject))) {
-      setCourseSaveError('Choose a grade that includes the selected CBC subject.');
+    if (!isAcademyCourse(title)) {
+      setCourseSaveError('Choose one of the available platform courses.');
       return;
     }
     const initials = title.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
     setCourses((current) => [{
       id: `course-${Date.now()}`,
       title,
-      category,
-      grade: newCourseGrade ? Number(newCourseGrade) : null,
-      learningArea: newCourseLearningArea.trim(),
+      category: newCourseCategory.trim() || 'Professional course',
+      grade: null,
+      learningArea: '',
       learners: 0,
       completion: 0,
       lessons: 0,
@@ -1315,9 +1473,6 @@ function InstructorDashboard() {
     }, ...current]);
     setNewCourseTitle('');
     setNewCourseCategory('');
-    setNewCourseGrade('');
-    setNewCourseSubject('');
-    setNewCourseLearningArea('');
     setCourseSaveError('');
     setCourseStatusFilter('all');
     setCoursePage(1);
@@ -1572,7 +1727,7 @@ function InstructorDashboard() {
     )));
   };
 
-  const markCourseAttendance = (courseId, learnerEmail, dateKey) => {
+  const markCourseAttendance = (courseId, learnerEmail, dateKey, learnerRecord) => {
     const learnerRecords = courseAttendance[courseId]?.[learnerEmail] || {};
     const nextStatus = learnerRecords[dateKey] === 'Present' ? 'Absent' : 'Present';
     setCourseAttendance((current) => ({
@@ -1586,9 +1741,10 @@ function InstructorDashboard() {
       },
     }));
 
-    const learner = selectedCourseLearners.find((item) => item.email === learnerEmail);
-    if (selectedCourse?.catalogId && learner?.studentId) {
-      learningApi.put(`/api/learning/courses/${encodeURIComponent(selectedCourse.catalogId)}/attendance`, {
+    const course = selectedCourse?.id === courseId ? selectedCourse : courses.find((item) => item.id === courseId);
+    const learner = learnerRecord || selectedCourseLearners.find((item) => item.email === learnerEmail);
+    if (course?.catalogId && learner?.studentId) {
+      learningApi.put(`/api/learning/courses/${encodeURIComponent(course.catalogId)}/attendance`, {
         studentId: learner.studentId,
         date: dateKey,
         status: nextStatus,
@@ -1597,11 +1753,25 @@ function InstructorDashboard() {
           console.error('Could not save attendance to the server.', error);
           setCourseAttendanceServerError(getLearningApiError(error, 'Attendance could not be saved to the server.'));
         });
-    } else if (selectedCourse?.catalogId && learner) {
+    } else if (course?.catalogId && learner) {
       setCourseAttendanceServerError('This learner does not have a live enrollment record. Attendance was saved locally only.');
     } else {
       setCourseAttendanceServerError('');
     }
+  };
+
+  const addLearnerCohort = () => {
+    const lastCohortLetter = selectedLearnerCourseCohorts.reduce((lastLetter, cohort) => {
+      const match = /^Cohort ([A-Z])$/.exec(cohort);
+      return match ? Math.max(lastLetter, match[1].charCodeAt(0)) : lastLetter;
+    }, 64);
+    const cohortName = lastCohortLetter < 90
+      ? `Cohort ${String.fromCharCode(lastCohortLetter + 1)}`
+      : `Cohort ${selectedLearnerCourseCohorts.length + 1}`;
+    setLearnerCohortsByCourse((current) => ({
+      ...current,
+      [selectedLearnerCourse.id]: [...(current[selectedLearnerCourse.id] || []), cohortName],
+    }));
   };
 
   const createCourseActivity = (event, courseId) => {
@@ -1805,7 +1975,12 @@ function InstructorDashboard() {
     event.preventDefault();
     setActiveSection(target);
     setSelectedCourseId(null);
-    if (gradeParam) navigate('/instructor/dashboard');
+    if (target === 'learners') {
+      setSelectedLearnerCourseId(null);
+      setSelectedLearnerCohort(null);
+      setLearnerTab('students');
+    }
+    if (cohortParam) navigate('/instructor/dashboard');
     if (target === 'instructor-settings') {
       setActiveNav('Settings');
     } else if (['overview', 'my-courses', 'assignments', 'learners', 'schedule'].includes(target)) {
@@ -1861,7 +2036,7 @@ function InstructorDashboard() {
     setShowAnnouncementForm(false);
   };
 
-  const renderGradeLearner = (learner) => {
+  const renderCohortLearner = (learner) => {
     const attendanceStatus = attendance.find((record) => record.email === learner.email)?.status || 'Present';
     return (
       <div className="instructor-grade-learner" key={learner.email}>
@@ -1888,13 +2063,13 @@ function InstructorDashboard() {
   return (
     <div className="instructor-dashboard" id="overview" onClick={handleSectionNavigation} style={{ '--instructor-purple': brandColor }}>
       <aside className="instructor-sidebar">
-        <a className="instructor-brand" href="#overview" onClick={() => setActiveNav('Overview')} aria-label="TusomeTec home">
-          <span className="instructor-brand-mark">t</span>
-          <span>Tusome<span className="instructor-brand-accent">Tec</span></span>
+        <a className="instructor-brand" href="#overview" onClick={() => setActiveNav('Overview')} aria-label="AReL Campus home">
+          <img className="instructor-brand-mark" src="/apple-touch-icon.png" alt="" />
+          <span>AReL<span className="instructor-brand-accent"> Campus</span></span>
         </a>
         <div className="instructor-workspace">
           <span className="instructor-workspace-icon">T</span>
-          <span className="instructor-workspace-copy"><strong>TusomeTec Academy</strong><small>Instructor workspace</small></span>
+          <span className="instructor-workspace-copy"><strong>AReL Campus</strong><small>Instructor workspace</small></span>
         </div>
         <span className="instructor-sidebar-label">TEACHING</span>
         <nav className="instructor-nav" aria-label="Instructor dashboard sections">
@@ -1920,7 +2095,7 @@ function InstructorDashboard() {
           <span className="instructor-help-icon"><Icon name="spark" size={16} /></span>
           <strong>Here to help</strong>
           <p>Need support with your course or class? Our team is one message away.</p>
-          <a href="mailto:support@tusometec.com">Contact support <Icon name="arrow" size={13} /></a>
+          <a href="mailto:support@arelcampus.com">Contact support <Icon name="arrow" size={13} /></a>
         </div>
         <button className="instructor-logout" type="button" onClick={handleLogout}>
           <Icon name="logout" size={18} /><span>Sign out</span>
@@ -1930,8 +2105,8 @@ function InstructorDashboard() {
 
       <main className="instructor-main">
         <header className="instructor-topbar">
-          <div className="instructor-mobile-brand"><span className="instructor-brand-mark">t</span><strong>Tusome<span className="instructor-brand-accent">Tec</span></strong></div>
-          <div className="instructor-breadcrumb"><span>Teaching workspace</span><span className="breadcrumb-divider">/</span><strong>{selectedGrade ? `${selectedGrade} students` : sectionTitles[activeSection]}</strong></div>
+          <div className="instructor-mobile-brand"><img className="instructor-brand-mark" src="/apple-touch-icon.png" alt="" /><strong>AReL<span className="instructor-brand-accent"> Campus</span></strong></div>
+          <div className="instructor-breadcrumb"><span>Teaching workspace</span><span className="breadcrumb-divider">/</span><strong>{selectedCohort ? `${selectedCohort} students` : sectionTitles[activeSection]}</strong></div>
           <div className="instructor-top-actions">
             <span className="instructor-date">{currentDate}</span>
             <div className="instructor-notification-wrap">
@@ -2540,6 +2715,16 @@ function InstructorDashboard() {
                         {courseActivityResponsesLoaded[selectedCourse.catalogId] && !selectedCourseResponses.quizAttempts.length && <p className="course-workspace-empty">No quiz attempts have been submitted.</p>}
                       </div>
                     )}
+                    {hasMoreCourseResponses && (
+                      <button
+                        className="submission-action"
+                        type="button"
+                        onClick={loadMoreCourseResponses}
+                        disabled={loadingMoreCourseResponses[selectedCourse.catalogId]}
+                      >
+                        {loadingMoreCourseResponses[selectedCourse.catalogId] ? 'Loading…' : 'Load more responses'}
+                      </button>
+                    )}
                   </section>
                 </div>
               )}
@@ -2615,6 +2800,16 @@ function InstructorDashboard() {
                         </article>
                       ))}
                       {courseActivityResponsesLoaded[selectedCourse.catalogId] && selectedCourseDiscussions.length === 0 && <p className="course-workspace-empty">No course questions are awaiting attention.</p>}
+                      {hasMoreCourseResponses && (
+                        <button
+                          className="submission-action"
+                          type="button"
+                          onClick={loadMoreCourseResponses}
+                          disabled={loadingMoreCourseResponses[selectedCourse.catalogId]}
+                        >
+                          {loadingMoreCourseResponses[selectedCourse.catalogId] ? 'Loading…' : 'Load more responses'}
+                        </button>
+                      )}
                     </div>
                   </section>
                 </div>
@@ -2635,33 +2830,25 @@ function InstructorDashboard() {
                   <section className="course-workspace-panel">
                     <div className="course-workspace-panel-heading"><div><h2>Course settings</h2><p>Manage publishing, visibility, and content release</p></div></div>
                     <div className="course-release-grid">
-                      <label>CBC grade
+                      <label>Target cohort
                         <select
-                          aria-label={`CBC grade for ${selectedCourse.title}`}
+                          aria-label={`Target cohort for ${selectedCourse.title}`}
                           value={selectedCourse.grade ?? ''}
                           onChange={(event) => updateCourse(selectedCourse.id, {
                             grade: event.target.value ? Number(event.target.value) : null,
                           })}
                         >
                           <option value="">Not specified</option>
-                          <optgroup label="Lower Primary">
-                            {[1, 2, 3].map((grade) => <option key={grade} value={grade}>Grade {grade}</option>)}
-                          </optgroup>
-                          <optgroup label="Upper Primary">
-                            {[4, 5, 6].map((grade) => <option key={grade} value={grade}>Grade {grade}</option>)}
-                          </optgroup>
-                          <optgroup label="Junior School">
-                            {[7, 8, 9].map((grade) => <option key={grade} value={grade}>Grade {grade}</option>)}
-                          </optgroup>
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((cohort) => <option key={cohort} value={cohort}>Cohort {cohort}</option>)}
                         </select>
                       </label>
-                      <label>Learning area
+                      <label>Course specialization
                         <input
-                          aria-label={`Learning area for ${selectedCourse.title}`}
+                          aria-label={`Course specialization for ${selectedCourse.title}`}
                           maxLength={120}
                           value={selectedCourse.learningArea || ''}
                           onChange={(event) => updateCourse(selectedCourse.id, { learningArea: event.target.value })}
-                          placeholder="e.g. Mathematics"
+                          placeholder="e.g. Web development"
                         />
                       </label>
                     </div>
@@ -2686,22 +2873,24 @@ function InstructorDashboard() {
                 </>
               )}
             </section>
-          ) : selectedGrade ? (
-            <section className="instructor-grade-page" aria-labelledby="selected-grade-title">
+          ) : selectedCohort ? (
+            <section className="instructor-grade-page" aria-labelledby="selected-cohort-title">
               <div className="instructor-grade-page-heading">
                 <div>
-                  <p className="instructor-eyebrow">LEARNER CLASS</p>
-                  <h1 id="selected-grade-title">{selectedGrade} students</h1>
-                  <p>Full class list · {learners.filter((learner) => learner.grade === selectedGrade).length} learners</p>
+                  <p className="instructor-eyebrow">LEARNER COHORT</p>
+                  <h1 id="selected-cohort-title">{selectedCohort} students</h1>
+                  <p>Full cohort list · {learners.filter((learner) => learner.cohort === selectedCohort).length} learners</p>
                 </div>
-                <button type="button" className="submission-action" onClick={() => navigate('/instructor/dashboard#learners')}>Back to grades</button>
+                <button type="button" className="submission-action" onClick={() => navigate('/instructor/dashboard#learners')}>Back to cohorts</button>
               </div>
               <div className="instructor-grade-detail-roster">
-                {learners.filter((learner) => learner.grade === selectedGrade).map(renderGradeLearner)}
+                {learners.filter((learner) => learner.cohort === selectedCohort).map(renderCohortLearner)}
               </div>
             </section>
           ) : (
             <>
+          <div className={`instructor-overview-layout${activeSection === 'overview' ? ' is-overview' : ''}`}>
+            <div className="instructor-overview-main">
           <section className="instructor-welcome" style={visibleWhen('overview')}>
             <div>
               <p className="instructor-eyebrow">YOUR TEACHING SPACE</p>
@@ -2772,12 +2961,12 @@ function InstructorDashboard() {
             <p className="instructor-data-note">Dashboard metrics and activity are sample data for this session; live enrollment, payout, and support integrations are not connected.</p>
           </section>
 
-          <section className="instructor-main-grid" style={{ ...visibleWhen('overview', 'my-courses', 'schedule'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
+          <section className="instructor-main-grid instructor-overview-courses-grid" style={{ ...visibleWhen('overview', 'my-courses', 'schedule'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="instructor-panel instructor-courses-panel" id="my-courses" style={visibleWhen('overview', 'my-courses')}>
               <div className="instructor-panel-heading instructor-courses-heading">
-                <div><h2>My CBC courses</h2><p>Manage CBC subject courses, teaching materials, and progress</p></div>
+                <div><h2>My courses</h2><p>Manage course content, teaching materials, and learner progress</p></div>
                 <div className="instructor-course-tools">
-                  <label className="instructor-course-search"><Icon name="search" size={16} /><input aria-label="Search my CBC courses" placeholder="Find a CBC course" value={search} onChange={(event) => { setSearch(event.target.value); setCoursePage(1); }} /></label>
+                  <label className="instructor-course-search"><Icon name="search" size={16} /><input aria-label="Search my courses" placeholder="Find a course" value={search} onChange={(event) => { setSearch(event.target.value); setCoursePage(1); }} /></label>
                   <label className="instructor-course-filter">Status
                     <select aria-label="Filter courses by status" value={courseStatusFilter} onChange={(event) => { setCourseStatusFilter(event.target.value); setCoursePage(1); }}>
                       <option value="all">All courses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option>
@@ -2785,94 +2974,30 @@ function InstructorDashboard() {
                   </label>
                 </div>
               </div>
-              <section className="instructor-cbc-catalog" aria-label="CBC subject catalog">
-                <div className="instructor-cbc-heading">
-                  <div><h3>Kenya CBC subjects</h3><p>Choose a grade band to select a subject for a course draft.</p></div>
-                  {selectedCurriculumBand && <button type="button" className="text-link" onClick={() => setSelectedCurriculumBand(null)}>All grade bands</button>}
+              <section className="instructor-program-catalog" aria-label="Platform course catalog">
+                <div className="instructor-program-heading">
+                  <div><h3>Course catalog</h3><p>Choose a course to create a draft.</p></div>
                 </div>
-                {selectedCurriculumBand ? (
-                  <div className="instructor-cbc-subject-grid" aria-label={`${selectedCurriculumBand.label} subjects`}>
-                    {selectedCurriculumBand.subjects.map((subject) => (
-                      <button
-                        type="button"
-                        className="instructor-cbc-subject-card"
-                        key={subject}
-                        onClick={() => {
-                          const grade = selectedCurriculumBand.grades.includes(Number(newCourseGrade)) ? newCourseGrade : '';
-                          setNewCourseGrade(grade);
-                          setNewCourseSubject(subject);
-                          setNewCourseTitle(grade ? `${subject} - Grade ${grade}` : subject);
-                          setNewCourseLearningArea(subject);
-                          setNewCourseCategory(`CBC · ${selectedCurriculumBand.label}`);
-                        }}
-                      >
-                        <strong>{subject}</strong>
-                        <small>{selectedCurriculumBand.gradeRange}</small>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="instructor-cbc-band-grid" aria-label="CBC grade bands">
-                    {cbcLearningBands.map((band) => (
-                      <button type="button" className="instructor-cbc-band-card" key={band.id} onClick={() => setSelectedCurriculumBand(band)}>
-                        <strong>{band.label}</strong>
-                        <small>{band.gradeRange} · {band.subjects.length} subjects</small>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="instructor-program-grid">
+                  {academyCourses.map((course) => (
+                    <button
+                      type="button"
+                      className={`instructor-program-card${newCourseTitle === course.title ? ' is-selected' : ''}`}
+                      key={course.title}
+                      onClick={() => setNewCourseTitle(course.title)}
+                    >
+                      <strong>{course.title}</strong>
+                      <small>{course.description}</small>
+                    </button>
+                  ))}
+                </div>
               </section>
               <form className="instructor-create-course" onSubmit={createCourse}>
-                <input aria-label="New course title" value={newCourseTitle} onChange={(event) => setNewCourseTitle(event.target.value)} placeholder="New course title" required />
-                <input aria-label="New course category" value={newCourseCategory} onChange={(event) => setNewCourseCategory(event.target.value)} placeholder="Category (optional for CBC)" />
-                <select aria-label="New course CBC grade" value={newCourseGrade} required={Boolean(newCourseSubject)} onChange={(event) => {
-                  const grade = event.target.value;
-                  const band = getCbcBandForGrade(grade);
-                  if (newCourseSubject && !band?.subjects.includes(newCourseSubject)) {
-                    setNewCourseSubject('');
-                    setNewCourseTitle('');
-                    setNewCourseLearningArea('');
-                    setNewCourseCategory('');
-                  } else if (newCourseSubject && grade && band) {
-                    setNewCourseTitle(`${newCourseSubject} - Grade ${grade}`);
-                    setNewCourseCategory(`CBC · ${band.label}`);
-                  }
-                  setNewCourseGrade(grade);
-                }}>
-                  <option value="">Not a grade-specific course</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((grade) => <option key={grade} value={grade}>Grade {grade}</option>)}
+                <select aria-label="New course title" value={newCourseTitle} onChange={(event) => setNewCourseTitle(event.target.value)} required>
+                  <option value="">Choose a course</option>
+                  {academyCourses.map((course) => <option key={course.title} value={course.title}>{course.title}</option>)}
                 </select>
-                <select
-                  aria-label="CBC subject"
-                  value={newCourseSubject}
-                  disabled={!newCourseGrade}
-                  onChange={(event) => {
-                    const subject = event.target.value;
-                    const band = getCbcBandForGrade(newCourseGrade);
-                    setNewCourseSubject(subject);
-                    setNewCourseTitle(subject ? `${subject} - Grade ${newCourseGrade}` : '');
-                    setNewCourseLearningArea(subject);
-                    setNewCourseCategory(subject && band ? `CBC · ${band.label}` : '');
-                  }}
-                >
-                  <option value="">Choose a CBC subject</option>
-                  {cbcLearningBands.map((band) => (
-                    <optgroup key={band.id} label={`${band.label} (${band.gradeRange})`}>
-                      {band.subjects.map((subject) => (
-                        <option key={`${band.id}-${subject}`} value={subject} disabled={!getCbcBandForGrade(newCourseGrade)?.subjects.includes(subject)}>
-                          {subject}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <input
-                  aria-label="New course learning area"
-                  maxLength={120}
-                  value={newCourseLearningArea}
-                  onChange={(event) => setNewCourseLearningArea(event.target.value)}
-                  placeholder="Learning area (optional)"
-                />
+                <input aria-label="New course category" value={newCourseCategory} onChange={(event) => setNewCourseCategory(event.target.value)} placeholder="Category (optional)" />
                 <button className="submission-mark-reviewed" type="submit"><Icon name="plus" size={14} /> Create draft</button>
               </form>
               {courseSaveError && <p className="course-storage-error" role="alert">{courseSaveError}</p>}
@@ -2882,7 +3007,7 @@ function InstructorDashboard() {
                   <article className="instructor-course-card" key={course.id}>
                     <div className={`instructor-course-cover cover-${course.color}`}>{course.initials}</div>
                     <div className="instructor-course-details">
-                      <span className="instructor-course-category">Assigned subject · {course.learningArea || course.category}{course.grade ? ` · Grade ${course.grade}` : ''} <span className={`course-status status-${course.status}`}>{course.status}</span></span>
+                      <span className="instructor-course-category">Course track · {course.category}{course.grade ? ` · Cohort ${course.grade}` : ''} <span className={`course-status status-${course.status}`}>{course.status}</span></span>
                       <h3><button className="course-title-open" type="button" onClick={() => openCourseManagement(course.id)}>{course.title}</button></h3>
                       <div className="instructor-course-meta"><span><Icon name="users" size={14} />{course.learners} learners</span><span><Icon name="book" size={14} />{course.lessons} lessons</span></div>
                       <div className="instructor-progress-line"><span>Course completion</span><strong>{course.completion}%</strong></div>
@@ -2934,7 +3059,7 @@ function InstructorDashboard() {
                 ))}
                 {filteredCourses.length === 0 && (
                   <p className="instructor-empty-state">
-                    {search ? `No CBC courses match “${search}”. Try another search.` : 'No CBC course drafts yet. Choose a subject above to create one.'}
+                    {search ? `No courses match “${search}”. Try another search.` : 'No course drafts yet. Choose a course above to create one.'}
                   </p>
                 )}
               </div>
@@ -2948,23 +3073,6 @@ function InstructorDashboard() {
               )}
               <p className="course-local-note">Course catalog, unit, topic, and release changes are saved in this browser. Server-wide course management is not connected.</p>
             </article>
-
-            <article className="instructor-panel instructor-sessions-panel" id="schedule" style={visibleWhen('overview', 'schedule')}>
-              <div className="instructor-panel-heading">
-                <div><h2>Upcoming classes</h2><p>Your next live learning sessions</p></div>
-                <a className="instructor-text-link" href="#schedule">Full schedule <Icon name="arrow" size={14} /></a>
-              </div>
-              <div className="instructor-session-list">
-                {upcomingSessions.slice(0, 3).map((session, index) => (
-                  <article className={`instructor-session session-${session.color || 'violet'}`} key={`${session.title}-${session.date.toISOString()}`}>
-                    <div className="instructor-session-date"><strong>{session.date.toLocaleDateString('en', { day: '2-digit' })}</strong><span>{session.date.toLocaleDateString('en', { month: 'short' }).toUpperCase()}</span></div>
-                    <div className="instructor-session-details"><strong>{session.title}</strong><span>{session.course}</span><small><Icon name="clock" size={13} />{session.date.toLocaleString()}</small></div>
-                    {index === 0 && <span className="session-today">NEXT</span>}
-                  </article>
-                ))}
-              </div>
-              {nextSession && <div className="session-note"><span className="session-note-dot" /><span>Next session <strong>{nextSession.date.toLocaleString()}</strong></span></div>}
-            </article>
           </section>
 
           <section className="instructor-main-grid" style={{ ...visibleWhen('overview', 'content-library', 'assessment-builder', 'assignments'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
@@ -2975,7 +3083,7 @@ function InstructorDashboard() {
               <form onSubmit={uploadContent} style={{ display: 'grid', gap: 10, marginTop: 14 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                   <label style={{ display: 'grid', flex: '1 1 150px', gap: 5, color: '#737d91', fontSize: 10 }}>
-                    Assigned subject
+                    Course
                     <select value={contentCourse} onChange={(event) => setContentCourse(event.target.value)} style={{ minHeight: 34, border: '1px solid #e9ebf1', borderRadius: 7, padding: '0 8px', background: '#fff', color: '#46516a' }}>
                       {courses.map((course) => <option value={course.id} key={course.id}>{course.title}</option>)}
                     </select>
@@ -3018,7 +3126,7 @@ function InstructorDashboard() {
                 </label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9 }}>
                   <label style={{ display: 'grid', flex: '1 1 145px', gap: 5, color: '#737d91', fontSize: 10 }}>
-                    Assigned subject
+                    Course
                     <select value={assessmentCourse} onChange={(event) => setAssessmentCourse(event.target.value)} style={{ minHeight: 34, border: '1px solid #e9ebf1', borderRadius: 7, padding: '0 8px', background: '#fff', color: '#46516a' }}>
                       {courses.map((course) => <option value={course.id} key={course.id}>{course.title}</option>)}
                     </select>
@@ -3161,6 +3269,201 @@ function InstructorDashboard() {
 
           <section className="instructor-bottom-grid" style={{ ...visibleWhen('overview', 'learners', 'announcements', 'financial-overview', 'instructor-settings'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="instructor-panel instructor-learners-panel" id="progress-attendance" style={visibleWhen('overview', 'learners', 'progress-attendance')}>
+              {activeSection === 'learners' ? (
+                <div className="learner-workspace">
+                  {learnerCohortSaveError && <p className="course-storage-error" role="alert">{learnerCohortSaveError}</p>}
+                  {!selectedLearnerCourse ? (
+                    <>
+                      <div className="instructor-panel-heading learner-workspace-heading" id="learners">
+                        <div><h2>Courses</h2><p>Select a course to manage its learners and cohorts</p></div>
+                      </div>
+                      <div className="learner-course-grid">
+                        {learnerCourses.map((course) => {
+                          const title = course.title || 'Untitled course';
+                          const initials = course.initials || title.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+                          return (
+                            <button
+                              className="learner-course-card"
+                              type="button"
+                              key={course.id}
+                              onClick={() => {
+                                setSelectedLearnerCourseId(course.id);
+                                setSelectedLearnerCohort(null);
+                                setLearnerTab('students');
+                              }}
+                            >
+                              <span className="learner-course-mark">{initials}</span>
+                              <strong>{title}</strong>
+                              <small>{course.learnerCount} student{course.learnerCount === 1 ? '' : 's'}</small>
+                            </button>
+                          );
+                        })}
+                        {!learnerCourses.length && <p className="course-workspace-empty">No courses are available yet.</p>}
+                      </div>
+                    </>
+                  ) : !selectedLearnerCohort ? (
+                    <>
+                      <div className="instructor-panel-heading learner-workspace-heading" id="learners">
+                        <div><h2>{selectedLearnerCourse.title || 'Course cohorts'}</h2><p>Select a cohort to view its students and activity</p></div>
+                        <div className="learner-workspace-actions">
+                          <button type="button" className="submission-action" onClick={() => setSelectedLearnerCourseId(null)}>Back to courses</button>
+                          <button type="button" className="submission-mark-reviewed" onClick={addLearnerCohort}>Add Cohort</button>
+                        </div>
+                      </div>
+                      <div className="learner-cohort-grid">
+                        {selectedLearnerCourseCohorts.map((cohort) => {
+                          const cohortCount = selectedLearnerRoster.filter((learner) => learner.cohort === cohort).length;
+                          return (
+                            <button
+                              className="learner-cohort-card"
+                              type="button"
+                              key={cohort}
+                              onClick={() => {
+                                setSelectedLearnerCohort(cohort);
+                                setLearnerTab('students');
+                              }}
+                            >
+                              <span className="learner-cohort-mark"><Icon name="users" size={18} /></span>
+                              <strong>{cohort}</strong>
+                              <small>{cohortCount} student{cohortCount === 1 ? '' : 's'}</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="instructor-panel-heading learner-workspace-heading" id="learners">
+                        <div>
+                          <p className="instructor-eyebrow">{selectedLearnerCourse.title}</p>
+                          <h2>{selectedLearnerCohort}</h2>
+                          <p>{selectedLearnerCohortStudents.length} student{selectedLearnerCohortStudents.length === 1 ? '' : 's'}</p>
+                        </div>
+                        <button type="button" className="submission-action" onClick={() => setSelectedLearnerCohort(null)}>Back to cohorts</button>
+                      </div>
+                      <div className="learner-tabs" role="tablist" aria-label="Cohort information">
+                        {[
+                          ['students', 'List of students'],
+                          ['roster', 'Roster'],
+                          ['activity', 'Recent student activities'],
+                          ['risk', 'Students at risk'],
+                        ].map(([tab, label]) => (
+                          <button
+                            type="button"
+                            role="tab"
+                            id={`learner-tab-${tab}`}
+                            aria-selected={learnerTab === tab}
+                            aria-controls="learner-tab-panel"
+                            className={learnerTab === tab ? 'is-active' : ''}
+                            key={tab}
+                            onClick={() => setLearnerTab(tab)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="learner-tab-panel" id="learner-tab-panel" role="tabpanel" aria-labelledby={`learner-tab-${learnerTab}`}>
+                        {learnerTab === 'students' && (
+                          <div className="learner-student-grid">
+                            {selectedLearnerCohortStudents.map((learner) => (
+                              <article className="learner-student-card" key={learner.email}>
+                                <span className={`instructor-learner-avatar avatar-${learner.color}`}>{learner.initials}</span>
+                                <div><strong>{learner.name}</strong><small>{learner.email}</small><span>{learner.progress ?? 0}% course progress</span></div>
+                                <div className="instructor-progress-track"><span style={{ width: `${learner.progress ?? 0}%` }} /></div>
+                              </article>
+                            ))}
+                            {!selectedLearnerCohortStudents.length && <p className="course-workspace-empty">No students are assigned to this cohort yet.</p>}
+                          </div>
+                        )}
+                        {learnerTab === 'roster' && (
+                          <>
+                            <div className="course-attendance-controls">
+                              <label>Week of
+                                <input type="date" value={learnerAttendanceDate} onChange={(event) => setLearnerAttendanceDate(event.target.value)} />
+                              </label>
+                            </div>
+                            {courseAttendanceSaveError && <p className="course-storage-error" role="alert">{courseAttendanceSaveError}</p>}
+                            {courseAttendanceServerError && <p className="course-storage-error" role="alert">{courseAttendanceServerError}</p>}
+                            <div className="course-attendance-table-wrap">
+                              <table className="course-attendance-table">
+                                <thead>
+                                  <tr>
+                                    <th scope="col">Student</th>
+                                    {learnerAttendanceDates.map((date) => <th scope="col" key={formatAttendanceDate(date)}>{date.toLocaleDateString('en', { weekday: 'short', day: 'numeric' })}</th>)}
+                                    <th scope="col">Present</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {selectedLearnerCohortStudents.map((learner) => {
+                                    const learnerRecords = courseAttendance[selectedLearnerCourse.id]?.[learner.email] || {};
+                                    const presentCount = learnerAttendanceDates.filter((date) => (
+                                      learnerRecords[formatAttendanceDate(date)] === 'Present'
+                                    )).length;
+                                    return (
+                                      <tr key={learner.email}>
+                                        <th scope="row">{learner.name}</th>
+                                        {learnerAttendanceDates.map((date) => {
+                                          const dateKey = formatAttendanceDate(date);
+                                          const status = learnerRecords[dateKey];
+                                          return (
+                                            <td key={dateKey}>
+                                              <button
+                                                type="button"
+                                                className={`course-attendance-mark${status ? ` is-${status.toLowerCase()}` : ''}`}
+                                                aria-label={`${learner.name}: ${status || 'no record'} on ${date.toLocaleDateString()}; mark ${status === 'Present' ? 'absent' : 'present'}`}
+                                                title={`${learner.name} · ${date.toLocaleDateString()} · ${status || 'Not marked'}`}
+                                                onClick={() => markCourseAttendance(selectedLearnerCourse.id, learner.email, dateKey, learner)}
+                                              >
+                                                {status === 'Present' ? 'P' : status === 'Absent' ? 'A' : '—'}
+                                              </button>
+                                            </td>
+                                          );
+                                        })}
+                                        <td>{presentCount}/{learnerAttendanceDates.length}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                  {!selectedLearnerCohortStudents.length && <tr><td className="course-attendance-empty" colSpan={learnerAttendanceDates.length + 2}>No students are assigned to this cohort yet.</td></tr>}
+                                </tbody>
+                              </table>
+                            </div>
+                            <p className="course-local-note">Attendance is recorded by date for the selected week and saved in this browser.</p>
+                          </>
+                        )}
+                        {learnerTab === 'activity' && (
+                          <div className="learner-activity-panel">
+                            {selectedLearnerActivities.map((item) => (
+                              <div className="learner-activity-row" key={`${item.learner}-${item.activity}`}>
+                                <span className="activity-kind">{item.kind}</span>
+                                <span><strong>{item.learner}</strong><small>{item.activity}</small></span>
+                                <time>{item.time}</time>
+                              </div>
+                            ))}
+                            {!selectedLearnerActivities.length && <p className="course-workspace-empty">No recent activity is available for this cohort.</p>}
+                          </div>
+                        )}
+                        {learnerTab === 'risk' && (
+                          <div className="at-risk-alerts">
+                            {selectedLearnerAtRisk.map((learner) => (
+                              <div className="at-risk-alert-row" key={learner.email}>
+                                <span><strong>{learner.name}</strong><small>{learner.course}</small></span>
+                                <span>{[
+                                  learner.activityDays >= 7 ? `Inactive ${learner.activityDays} days` : '',
+                                  learner.failedQuizAttempts ? `${learner.failedQuizAttempts} failed quiz attempt${learner.failedQuizAttempts === 1 ? '' : 's'}` : '',
+                                  learner.overdueAssignments ? `${learner.overdueAssignments} overdue assignment${learner.overdueAssignments === 1 ? '' : 's'}` : '',
+                                  learner.progress < 40 ? `${learner.progress}% course progress` : '',
+                                ].filter(Boolean).join(' · ')}</span>
+                              </div>
+                            ))}
+                            {!selectedLearnerAtRisk.length && <p className="course-workspace-empty">No students in this cohort are currently flagged as at risk.</p>}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
               <div className="instructor-panel-heading" id="learners">
                 <div><h2>Student progress &amp; attendance</h2><p>Completion, attendance, and students who may need support</p></div>
                 <span className="instructor-review-filter"><span />{flaggedLearners.length} flagged</span>
@@ -3187,52 +3490,6 @@ function InstructorDashboard() {
                   </div>
                 ))}
               </div>
-              {activeSection === 'learners' && (
-                <div className="instructor-grade-grid">
-                  {learnerGrades.map((grade) => {
-                    const gradeLearners = learners.filter((learner) => learner.grade === grade);
-                    const totalPages = Math.ceil(gradeLearners.length / learnersPerGradePage);
-                    const currentPage = Math.min(gradePages[grade] || 1, totalPages);
-                    const startIndex = (currentPage - 1) * learnersPerGradePage;
-                    return (
-                      <article className="instructor-grade-card" key={grade}>
-                        <div className="instructor-grade-heading">
-                          <button type="button" className="instructor-grade-open" onClick={() => navigate(`/instructor/dashboard/${grade.toLowerCase().replace(/\s+/g, '-')}`)} aria-label={`View all ${grade} students`}>
-                            <span><strong>{grade}</strong><small>View full class list</small></span>
-                            <Icon name="arrow" size={14} />
-                          </button>
-                          <span>{gradeLearners.length} learner{gradeLearners.length === 1 ? '' : 's'}</span>
-                        </div>
-                        <div className="instructor-grade-roster">
-                          {gradeLearners.slice(startIndex, startIndex + learnersPerGradePage).map(renderGradeLearner)}
-                        </div>
-                        <div className="instructor-grade-pagination">
-                          <span>Showing {startIndex + 1}–{Math.min(startIndex + learnersPerGradePage, gradeLearners.length)} of {gradeLearners.length}</span>
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => setGradePages((current) => ({ ...current, [grade]: Math.max(1, currentPage - 1) }))}
-                              disabled={currentPage === 1}
-                              aria-label={`Previous ${grade} students`}
-                            >
-                              Previous
-                            </button>
-                            <span>Page {currentPage} of {totalPages}</span>
-                            <button
-                              type="button"
-                              onClick={() => setGradePages((current) => ({ ...current, [grade]: Math.min(totalPages, currentPage + 1) }))}
-                              disabled={currentPage === totalPages}
-                              aria-label={`Next ${grade} students`}
-                            >
-                              Next
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
               <div className="instructor-learner-list" style={visibleWhen('overview', 'progress-attendance')}>
                 {learners.map((learner) => (
                   <div className="instructor-learner-row" key={learner.email}>
@@ -3295,6 +3552,8 @@ function InstructorDashboard() {
                 </div>
               </div>
               <p style={{ margin: '10px 0 0', color: '#9ba2b1', fontSize: 9 }}>Activity, engagement, alerts, and attendance are illustrative records for this dashboard; live course telemetry is not connected.</p>
+                </>
+              )}
             </article>
 
             <article className="instructor-panel instructor-announcements-panel" id="announcements" style={visibleWhen('overview', 'announcements')}>
@@ -3436,7 +3695,7 @@ function InstructorDashboard() {
                 </label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9 }}>
                   <label style={{ display: 'grid', flex: '1 1 150px', gap: 5, color: '#737d91', fontSize: 10 }}>
-                    Assigned subject
+                    Course
                     <select value={sessionCourse} onChange={(event) => setSessionCourse(event.target.value)} style={{ minHeight: 34, border: '1px solid #e9ebf1', borderRadius: 7, padding: '0 8px', background: '#fff', color: '#46516a' }}>
                       {courses.map((course) => <option value={course.id} key={course.id}>{course.title}</option>)}
                     </select>
@@ -3461,6 +3720,7 @@ function InstructorDashboard() {
               </form>
               <div style={{ display: 'grid', gap: 7, marginTop: 14 }}>
                 <strong style={{ color: '#48526a', fontSize: 10 }}>Scheduled drafts ({liveSessions.length})</strong>
+                {sessionStorageError && <span role="alert" style={{ color: '#b63e50', fontSize: 9 }}>{sessionStorageError}</span>}
                 {liveSessions.length === 0 && <span style={{ color: '#9ba2b1', fontSize: 9 }}>No new session drafts yet.</span>}
                 {liveSessions.map((session) => (
                   <div key={session.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 7, padding: '8px 9px', border: '1px solid #eff0f5', borderRadius: 8, color: '#626d82', fontSize: 9 }}>
@@ -3478,7 +3738,14 @@ function InstructorDashboard() {
                   </div>
                 ))}
               </div>
-              <p style={{ margin: '10px 0 0', color: '#9ba2b1', fontSize: 9 }}>Drafts are not saved to a calendar and do not send invitations. Launch opens only the room URL you supplied; recording and stream integrations are not connected.</p>
+              <p style={{ margin: '10px 0 0', color: '#9ba2b1', fontSize: 9 }}>Session drafts are saved in this browser and appear in the class calendar. They do not send invitations; launch opens only the room URL you supplied.</p>
+            </article>
+
+            <article className="instructor-panel instructor-calendar-panel" style={visibleWhen('schedule')}>
+              <div className="instructor-panel-heading">
+                <div><h2>Class schedule</h2><p>Browse past, current, and upcoming sessions by month</p></div>
+              </div>
+              <ClassSessionCalendar sessions={calendarSessions} />
             </article>
 
             <article className="instructor-panel" style={visibleWhen('overview', 'live-discussions')}>
@@ -3514,7 +3781,27 @@ function InstructorDashboard() {
             </article>
           </section>
 
-          <footer className="instructor-footer">© {new Date().getFullYear()} TusomeTec Academy <span>Helping every learner move forward.</span></footer>
+            </div>
+            <aside className="instructor-overview-sidebar" aria-label="Upcoming classes" style={visibleWhen('overview')}>
+              <article className="instructor-panel instructor-sessions-panel" id="schedule">
+                <div className="instructor-panel-heading">
+                  <div><h2>Upcoming classes</h2><p>Your next live learning sessions</p></div>
+                  <a className="instructor-text-link" href="#schedule">Full schedule <Icon name="arrow" size={14} /></a>
+                </div>
+                <div className="instructor-session-list">
+                  {upcomingSessions.slice(0, 3).map((session, index) => (
+                    <article className={`instructor-session session-${session.color || 'violet'}`} key={`${session.title}-${session.date.toISOString()}`}>
+                      <div className="instructor-session-date"><strong>{session.date.toLocaleDateString('en', { day: '2-digit' })}</strong><span>{session.date.toLocaleDateString('en', { month: 'short' }).toUpperCase()}</span></div>
+                      <div className="instructor-session-details"><strong>{session.title}</strong><span>{session.course}</span><small><Icon name="clock" size={13} />{session.date.toLocaleString()}</small></div>
+                      {index === 0 && <span className="session-today">NEXT</span>}
+                    </article>
+                  ))}
+                </div>
+                {nextSession && <div className="session-note"><span className="session-note-dot" /><span>Next session <strong>{nextSession.date.toLocaleString()}</strong></span></div>}
+              </article>
+            </aside>
+          </div>
+          <footer className="instructor-footer">© {new Date().getFullYear()} AReL Campus <span>Helping every learner move forward.</span></footer>
             </>
           )}
         </div>

@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const School = require('../models/School');
 const Classroom = require('../models/Classroom');
 const User = require('../models/User');
+const { parsePagination, getPaginationMetadata } = require('../Utils/pagination');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
@@ -13,16 +14,19 @@ const validIdList = values => Array.isArray(values)
     && values.every(value => mongoose.isValidObjectId(value))
     && new Set(values.map(String)).size === values.length;
 
-const detachLearnersFromOtherClasses = async (learnerIds, currentClassroomId) => {
+const detachLearnersFromOtherClasses = async (learnerIds, currentClassroomId, session) => {
     if (!learnerIds.length) return;
-    const previousClasses = await Classroom.find({
+    const previousClassesQuery = Classroom.find({
         _id: { $ne: currentClassroomId },
         learners: { $in: learnerIds }
     }).select('_id');
+    if (session) previousClassesQuery.session(session);
+    const previousClasses = await previousClassesQuery;
     if (previousClasses.length) {
         await Classroom.updateMany(
             { _id: { $in: previousClasses.map(classroom => classroom._id) } },
-            { $pull: { learners: { $in: learnerIds } } }
+            { $pull: { learners: { $in: learnerIds } } },
+            session ? { session } : undefined
         );
     }
 };
@@ -128,12 +132,25 @@ router.post('/schools', authorize('admin'), async (req, res) => {
 });
 
 router.get('/classrooms', authorize('admin', 'instructor', 'student'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
     try {
         const filter = req.user.role === 'instructor'
             ? { teachers: req.user._id }
             : req.user.role === 'student' ? { learners: req.user._id } : {};
-        const classrooms = await Classroom.find(filter).populate('school', 'name competencyLevels').sort({ grade: 1, stream: 1 });
-        return res.status(200).json({ classrooms: classrooms.map(classroom => serializeClassroom(classroom, req.user.role === 'admin')) });
+        const [classrooms, total] = await Promise.all([
+            Classroom.find(filter)
+                .populate('school', 'name competencyLevels')
+                .sort({ grade: 1, stream: 1 })
+                .skip(pagination.skip)
+                .limit(pagination.limit),
+            Classroom.countDocuments(filter)
+        ]);
+        return res.status(200).json({
+            classrooms: classrooms.map(classroom => serializeClassroom(classroom, req.user.role === 'admin')),
+            pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
+        });
     } catch (error) {
         console.error('Failed to fetch assigned classrooms:', error);
         return res.status(500).json({ message: 'Could not fetch assigned classrooms' });
@@ -197,27 +214,50 @@ router.put('/classrooms/:classroomId/assignments', authorize('admin'), async (re
     }
 
     try {
-        const classroom = await Classroom.findById(req.params.classroomId);
-        if (!classroom) return res.status(404).json({ message: 'Classroom not found' });
-        const [teacherUsers, learnerUsers] = await Promise.all([
-            User.find({ _id: { $in: teachers }, role: 'instructor' }).select('_id'),
-            User.find({ _id: { $in: learners }, role: 'student' }).select('_id')
-        ]);
-        if (teacherUsers.length !== teachers.length || learnerUsers.length !== learners.length) {
-            return res.status(400).json({ message: 'Assignments must reference existing instructors and learners' });
+        const session = await mongoose.startSession();
+        let classroom;
+        let responseStatus = 200;
+        let responseBody;
+        try {
+            await session.withTransaction(async () => {
+                const classroomQuery = Classroom.findById(req.params.classroomId).session(session);
+                const currentClassroom = await classroomQuery;
+                if (!currentClassroom) {
+                    responseStatus = 404;
+                    responseBody = { message: 'Classroom not found' };
+                    return;
+                }
+
+                const teacherQuery = User.find({ _id: { $in: teachers }, role: 'instructor' }).select('_id').session(session);
+                const learnerQuery = User.find({ _id: { $in: learners }, role: 'student' }).select('_id').session(session);
+                const [teacherUsers, learnerUsers] = await Promise.all([teacherQuery, learnerQuery]);
+                if (teacherUsers.length !== teachers.length || learnerUsers.length !== learners.length) {
+                    responseStatus = 400;
+                    responseBody = { message: 'Assignments must reference existing instructors and learners' };
+                    return;
+                }
+
+                await detachLearnersFromOtherClasses(learners, currentClassroom._id, session);
+                await User.updateMany(
+                    { classroom: currentClassroom._id, _id: { $nin: learners } },
+                    { $set: { school: null, academicYear: '', grade: null, classroom: null, className: '' } },
+                    { session }
+                );
+                await User.updateMany(
+                    { _id: { $in: learners } },
+                    { $set: { school: currentClassroom.school, academicYear: currentClassroom.academicYear, grade: currentClassroom.grade, classroom: currentClassroom._id, className: `Grade ${currentClassroom.grade} ${currentClassroom.stream}` } },
+                    { session }
+                );
+                currentClassroom.teachers = teachers;
+                currentClassroom.learners = learners;
+                await currentClassroom.save({ session });
+                classroom = currentClassroom;
+            });
+        } finally {
+            await session.endSession();
         }
-        await detachLearnersFromOtherClasses(learners, classroom._id);
-        await User.updateMany(
-            { classroom: classroom._id, _id: { $nin: learners } },
-            { $set: { school: null, academicYear: '', grade: null, classroom: null, className: '' } }
-        );
-        await User.updateMany(
-            { _id: { $in: learners } },
-            { $set: { school: classroom.school, academicYear: classroom.academicYear, grade: classroom.grade, classroom: classroom._id, className: `Grade ${classroom.grade} ${classroom.stream}` } }
-        );
-        classroom.teachers = teachers;
-        classroom.learners = learners;
-        await classroom.save();
+
+        if (responseStatus !== 200) return res.status(responseStatus).json(responseBody);
         await classroom.populate('school', 'name competencyLevels');
         return res.status(200).json({ classroom: serializeClassroom(classroom, true) });
     } catch (error) {

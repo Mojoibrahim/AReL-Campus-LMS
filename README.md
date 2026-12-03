@@ -5,7 +5,11 @@ LMS
 
 Instructor courses can be tagged with a grade (1-9), learning area, term, strand, sub-strand, specific learning outcomes, suggested learning experiences, and key inquiry questions. Curriculum metadata can record the framework, authority, version, source reference or URL, and license. These fields are teacher-entered references, not verification that a course is KICD-approved. The repository does not include an authoritative KICD curriculum catalog or approved learning materials; schools must verify sources and licensing before publishing content.
 
-Learning outcomes can describe expected assessment evidence. Activities support quizzes, assignments, discussions, and practical work, with outcome links and teacher-defined rubrics. Submissions may include written responses or file evidence. Quiz scores, rubric descriptors, learner reflections, and teacher feedback are retained as separate evidence in the learner portfolio; the app does not treat a percentage as the sole measure of learning. Schools may configure their own competency descriptors.
+Learning outcomes can describe expected assessment evidence. Activities support quizzes, assignments, discussions, and practical work, with outcome links and teacher-defined rubrics. Submissions may include written responses or file evidence. Quiz scores, rubric descriptors, learner reflections, and teacher feedback are retained with their assessment responses; the app does not treat a percentage as the sole measure of learning. Schools may configure their own competency descriptors.
+
+The student Submissions page retrieves published activities and their submission, quiz-attempt, and discussion counts through `GET /api/learning/student/course-activity-summary`.
+
+Course lists, enrollments, classrooms, activity-response lists, and the student activity summary support `page` and `limit` query parameters. Responses include pagination metadata; page size defaults to 50 and is capped at 100. Browsable student and instructor lists expose “Load more” controls, while dashboards that need complete datasets fetch the API pages as needed.
 
 ### School placement and access
 
@@ -36,3 +40,13 @@ Set a dedicated, high-entropy `JWT_SECRET` of at least 32 bytes in `backend/.env
 ```sh
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
+
+## Docker deployment
+
+The backend image runs the production Node.js server, and the frontend image builds and serves static assets with Nginx. Start both services with `docker compose up --build`. The frontend API URL defaults to `http://localhost:5000`; set `VITE_BACKEND_URL` before building for deployments where the browser reaches the backend at a different public URL. Configure `FRONTEND_URL` and `BACKEND_URL` in `backend/.env` to match the deployed origins and OAuth callback URLs.
+
+Classroom assignment updates use MongoDB transactions. The configured MongoDB deployment must support transactions (for example, MongoDB Atlas or a replica set).
+
+## Continuous integration
+
+GitHub Actions runs the backend test suite, frontend lint and production build, and Docker Compose configuration validation on pushes and pull requests.

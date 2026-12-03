@@ -28,11 +28,28 @@ const savedSubmissions = [];
 const savedPosts = [];
 const savedCourseActivities = [];
 const deletedCourseIds = [];
-const queryFor = records => ({
-    populate() { return this; },
-    sort: async () => records,
-    select: async () => records
-});
+const syncedCourses = [];
+let courseSyncWriteCount = 0;
+const queryFor = records => {
+    let skip = 0;
+    let limit = Infinity;
+    return {
+        populate() { return this; },
+        sort() { return this; },
+        select() { return this; },
+        skip(value) {
+            skip = value;
+            return this;
+        },
+        limit(value) {
+            limit = value;
+            return this;
+        },
+        then(resolve, reject) {
+            return Promise.resolve(records.slice(skip, skip + limit)).then(resolve, reject);
+        }
+    };
+};
 
 const course = {
     _id: courseId,
@@ -76,6 +93,7 @@ const gradeRestrictedCourse = {
 };
 const activity = {
     _id: activityId,
+    course: gradeRestrictedCourse._id,
     clientId: 'quiz-client-id',
     type: 'Quiz',
     title: 'Published quiz',
@@ -120,23 +138,57 @@ const discussionActivity = {
 
 const fakeModels = {
     '../models/Course': {
+        countDocuments: async filter => filter.isPublished ? 1 : 2,
         findOne: async filter => filter.instructor && String(filter.instructor) !== String(course.instructor)
             ? null
             : course,
+        findOneAndUpdate: async (filter, update) => {
+            courseSyncWriteCount += 1;
+            const existing = syncedCourses.find(item => filter.$or.some(condition => (
+                condition.catalogId === item.catalogId
+                || condition._id === item._id
+                || condition._id === String(item._id)
+            )));
+            if (existing) {
+                Object.assign(existing, update.$set);
+                return existing;
+            }
+            const created = { ...update.$set, _id: new mongoose.Types.ObjectId() };
+            syncedCourses.push(created);
+            return created;
+        },
         deleteOne: async filter => {
             deletedCourseIds.push(String(filter._id));
             return { deletedCount: 1 };
         },
-        find: filter => filter.isPublished
-            ? queryFor([gradeRestrictedCourse])
-            : queryFor([course, assignedCourse].filter(item => (
+        find: filter => {
+            if (filter.isPublished) return queryFor([gradeRestrictedCourse]);
+            if (filter.catalogId?.$in) {
+                return queryFor(syncedCourses.filter(item => filter.catalogId.$in.includes(item.catalogId)));
+            }
+            if (filter.$or?.some(condition => condition.catalogId?.$in)) {
+                const catalogIds = filter.$or.find(condition => condition.catalogId?.$in).catalogId.$in;
+                return queryFor(syncedCourses.filter(item => catalogIds.includes(item.catalogId)));
+            }
+            return queryFor([course, assignedCourse].filter(item => (
                 String(item.instructor) === String(filter.$or[0].instructor)
                 || item.classrooms?.some(id => filter.$or[1].classrooms.$in.map(String).includes(String(id)))
-            )))
+            )));
+        }
     },
-    '../models/Enrollment': { exists: async () => isEnrolled, aggregate: async () => [] },
+    '../models/Enrollment': {
+        exists: async () => isEnrolled,
+        aggregate: async () => [],
+        find: () => queryFor([{
+            course: gradeRestrictedCourse,
+            progress: 25,
+            enrolledAt: new Date()
+        }])
+    },
     '../models/CourseActivity': {
         exists: async () => hasCourseActivity,
+        countDocuments: async () => 1,
+        aggregate: async () => [],
         find: () => queryFor([activity, ...savedCourseActivities]),
         findOne: async filter => {
             if (String(filter._id) === String(assignmentActivityId)) return assignmentActivity;
@@ -154,6 +206,8 @@ const fakeModels = {
         }
     },
     '../models/Submission': {
+        countDocuments: async () => 0,
+        aggregate: async () => [],
         find: () => queryFor([]),
         findOne: async filter => savedSubmissions.find(submission => (
             String(submission._id) === String(filter._id)
@@ -188,8 +242,16 @@ const fakeModels = {
         }
     },
     '../models/QuizAttempt': {
+        countDocuments: async () => 1,
+        aggregate: async () => [{
+            _id: activityId,
+            count: 1,
+            latestScore: 100,
+            latestAttemptNumber: 1
+        }],
         find: () => queryFor([{
             _id: new mongoose.Types.ObjectId(),
+            course: gradeRestrictedCourse._id,
             activity: {
                 _id: activityId,
                 title: activity.title,
@@ -212,6 +274,8 @@ const fakeModels = {
         }
     },
     '../models/DiscussionPost': {
+        countDocuments: async () => 0,
+        aggregate: async () => [],
         find: () => queryFor([]),
         findOne: async filter => savedPosts.find(post => String(post._id) === String(filter._id) && post.status !== 'hidden') || null,
         create: async values => {
@@ -295,6 +359,47 @@ test('instructors can see courses assigned to their classrooms without managing 
     assert.equal(ownerCourses[0].isManagedByMe, true);
 });
 
+test('course synchronization skips unchanged records on repeated catalog saves', async (t) => {
+    syncedCourses.length = 0;
+    courseSyncWriteCount = 0;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/learning/courses/catalog`;
+    const payload = {
+        courses: [{
+            id: 'course-sync-test',
+            title: 'Course sync test',
+            category: 'Learning Area',
+            status: 'draft',
+            visibility: 'Private',
+            units: []
+        }]
+    };
+    const save = () => fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-test-role': 'instructor' },
+        body: JSON.stringify(payload)
+    });
+
+    const firstResponse = await save();
+    assert.equal(firstResponse.status, 200);
+    assert.equal(courseSyncWriteCount, 1);
+    const secondResponse = await save();
+    assert.equal(secondResponse.status, 200);
+    assert.equal(courseSyncWriteCount, 1);
+    payload.courses[0].title = 'Updated course sync test';
+    const changedResponse = await save();
+    assert.equal(changedResponse.status, 200);
+    assert.equal(courseSyncWriteCount, 2);
+});
+
 test('student course discovery filters courses outside the learner grade', async (t) => {
     const app = express();
     app.use('/api/learning', learningRoutes);
@@ -313,6 +418,40 @@ test('student course discovery filters courses outside the learner grade', async
     assert.equal(matchingGradeResponse.status, 200);
     const { courses } = await matchingGradeResponse.json();
     assert.deepEqual(courses.map(item => item.catalogId), [gradeRestrictedCourse.catalogId]);
+
+    const secondPageResponse = await fetch(`${endpoint}?page=2&limit=1`, { headers: { 'x-test-grade': '4' } });
+    assert.equal(secondPageResponse.status, 200);
+    const secondPage = await secondPageResponse.json();
+    assert.deepEqual(secondPage.courses, []);
+    assert.equal(secondPage.pagination.page, 2);
+    assert.equal(secondPage.pagination.hasNextPage, false);
+
+    const invalidPageResponse = await fetch(`${endpoint}?page=1&limit=101`, { headers: { 'x-test-grade': '4' } });
+    assert.equal(invalidPageResponse.status, 400);
+});
+
+test('student course activity summary batches enrolled-course activities and responses', async (t) => {
+    const app = express();
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/learning/student/course-activity-summary?page=1&limit=20`, {
+        headers: { 'x-test-grade': '4' }
+    });
+    assert.equal(response.status, 200);
+    const { activities, pagination } = await response.json();
+    assert.equal(activities.length, 1);
+    assert.equal(activities[0].catalogId, gradeRestrictedCourse.catalogId);
+    assert.equal(activities[0].quizQuestions[0].options[0].isCorrect, undefined);
+    assert.equal(activities[0].quizAttemptCount, 1);
+    assert.equal(activities[0].latestQuizScore, 100);
+    assert.equal(activities[0].submissionCount, 0);
+    assert.equal(activities[0].discussionPostCount, 0);
+    assert.deepEqual(pagination, { page: 1, limit: 20, total: 1, totalPages: 1, hasNextPage: false });
 });
 
 test('student activity routes hide quiz keys, grade attempts server-side, and require enrollment', async (t) => {
@@ -508,7 +647,7 @@ test('students can persist assignment responses and discussion questions and rep
     assert.equal(savedPosts.length, 2);
 });
 
-test('student portfolio responses include quiz learning outcome links', async (t) => {
+test('student activity responses include quiz learning outcome links', async (t) => {
     isEnrolled = true;
     const app = express();
     app.use(express.json());
@@ -521,8 +660,15 @@ test('student portfolio responses include quiz learning outcome links', async (t
 
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/learning/courses/catalog-1/activity-responses`);
     assert.equal(response.status, 200);
-    const { quizAttempts } = await response.json();
+    const { quizAttempts, pagination } = await response.json();
     assert.deepEqual(quizAttempts[0].learningOutcomeIds, ['outcome-conversation-1']);
+    assert.deepEqual(pagination.quizAttempts, {
+        page: 1,
+        limit: 50,
+        total: 1,
+        totalPages: 1,
+        hasNextPage: false
+    });
 });
 
 test('instructors can delete their own draft courses without linked learner data', async (t) => {

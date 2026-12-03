@@ -2,6 +2,21 @@ export const courseCatalogStorageKey = 'tusometec_course_catalog';
 export const studentEnrollmentsStorageKey = 'tusometec_student_enrollments';
 export const courseCatalogUpdatedEvent = 'tusometec:course-catalog-updated';
 
+export const academyCourses = [
+  { title: 'Full-stack Development', initials: 'FS', color: 'purple', description: 'Build modern web applications from front end to back end.' },
+  { title: 'AI Engineering', initials: 'AI', color: 'blue', description: 'Design and build practical AI-powered applications.' },
+  { title: 'Cyber Security', initials: 'CS', color: 'green', description: 'Learn to protect systems, data, and digital identities.' },
+  { title: 'Data Annotation', initials: 'DA', color: 'orange', description: 'Prepare high-quality data for machine learning projects.' },
+  { title: 'Data Analysis', initials: 'AN', color: 'blue', description: 'Turn datasets into clear insights and useful decisions.' },
+  { title: 'Machine Learning', initials: 'ML', color: 'purple', description: 'Train models to learn patterns from data.' },
+];
+
+export function isAcademyCourse(course) {
+  const title = typeof course === 'string' ? course : course?.title;
+  return typeof title === 'string'
+    && academyCourses.some((academyCourse) => academyCourse.title.toLowerCase() === title.trim().toLowerCase());
+}
+
 const createLearningOutcomeId = () => `outcome-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const normalizeTopic = (topic, index) => {

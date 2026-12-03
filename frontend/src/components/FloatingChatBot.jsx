@@ -49,11 +49,11 @@ function FloatingChatBot({ courseCount = 0 }) {
   return (
     <div className="floating-assistant">
       {isOpen && (
-        <section className="floating-assistant-panel" aria-label="TusomeTec assistant" aria-live="polite">
+        <section className="floating-assistant-panel" aria-label="AReL Campus assistant" aria-live="polite">
           <header className="floating-assistant-header">
             <span className="floating-assistant-avatar">t</span>
             <div>
-              <strong>TusomeTec Assistant</strong>
+              <strong>AReL Campus Assistant</strong>
               <span>Here to help</span>
             </div>
             <button

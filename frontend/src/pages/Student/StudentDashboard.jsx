@@ -2,17 +2,23 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PaymentForm from '../../PaymentForm';
 import FloatingChatBot from '../../components/FloatingChatBot';
+import ClassSessionCalendar, { classSessionStorageKey } from '../../components/ClassSessionCalendar';
 import ProfileEditor from '../../components/ProfileEditor';
-import { cbcLearningBands, getCbcBandForGrade, isCbcSubjectCourse } from '../../utils/cbcCurriculum';
 import {
+  academyCourses,
   courseCatalogStorageKey,
   courseCatalogUpdatedEvent,
+  isAcademyCourse,
   normalizeCourseHierarchy,
   readStoredArray,
   studentEnrollmentsStorageKey,
   writeStoredArray,
 } from '../../utils/courseCatalog';
-import learningApi, { getLearningApiError } from '../../utils/learningApi';
+import learningApi, {
+  getAllActivityResponsePages,
+  getAllPages,
+  getLearningApiError,
+} from '../../utils/learningApi';
 import {
   cacheOfflineCourse,
   cacheOfflineEnrollments,
@@ -26,20 +32,19 @@ import {
 } from '../../utils/offlineSubmissionQueue';
 import './StudentDashboard.css';
 
-const schedule = [];
-
 const navigation = [
   { label: 'Dashboard', icon: 'home' },
   { label: 'My courses', icon: 'book' },
   { label: 'Explore courses', icon: 'search' },
   { label: 'Class sessions', icon: 'calendar' },
   { label: 'Submissions', icon: 'upload' },
-  { label: 'My Portfolio', icon: 'chart' },
   { label: 'Notifications & messages', icon: 'bell' },
   { label: 'Group', icon: 'people' },
   { label: 'Payment', icon: 'payment' },
   { label: 'Certificates', icon: 'certificate' },
 ];
+
+const sidebarNavigation = navigation.filter((item) => item.label !== 'Notifications & messages');
 
 const courseNavigation = ['Home', 'Content', 'Activities', 'Learning materials', 'Classlist', 'Grades', 'Help'];
 const evidenceTypeLabels = {
@@ -60,8 +65,8 @@ const assignments = [];
 const learningMaterials = [];
 
 const studentMessages = [
-  { id: 'teacher-cbc', sender: 'Your instructor', subject: 'CBC subject materials', message: 'Published subject materials and activities will appear in your CBC courses.', type: 'Teacher message' },
-  { id: 'school-term', sender: 'TusomeTec Academy', subject: 'Learning term reminder', message: 'Check your upcoming deadlines and class schedule for this week.', type: 'Institution announcement' },
+  { id: 'teacher-courses', sender: 'Your instructor', subject: 'Course materials', message: 'Published lesson materials and activities will appear in your courses.', type: 'Teacher message' },
+  { id: 'school-term', sender: 'AReL Campus', subject: 'Learning term reminder', message: 'Check your upcoming deadlines and class schedule for this week.', type: 'Institution announcement' },
   { id: 'submission-alert', sender: 'System alert', subject: 'Assignment submission', message: 'Your submitted work will appear in Submissions while it is awaiting review.', type: 'System alert' },
 ];
 
@@ -72,7 +77,6 @@ function Icon({ name, size = 20 }) {
     home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>,
     book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" /><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20" /></>,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
-    chart: <><path d="M4 19V5M4 19h17" /><path d="m7 15 4-4 3 2 5-6" /></>,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     upload: <><path d="M12 16V4m-4 4 4-4 4 4" /><path d="M20 16.5v2A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5v-2" /></>,
     people: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
@@ -109,24 +113,23 @@ function TestDashboard() {
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('user_data') || '{}'));
   const firstName = user.name?.trim().split(/\s+/)[0] || 'Student';
   const studentUserId = String(user.id || user._id || '');
-  const learnerGrade = Number(user.grade);
-  const learnerBand = getCbcBandForGrade(learnerGrade);
-  const studentCbcBands = learnerBand ? [learnerBand] : cbcLearningBands;
-  const learningBand = learnerBand?.id === 'lower-primary'
-    ? 'lower-primary'
-    : learnerBand?.id === 'upper-primary' ? 'upper-primary' : learnerBand ? 'junior-school' : 'unplaced';
   const [instructorCourses, setInstructorCourses] = useState(() => readStoredArray(courseCatalogStorageKey).map(normalizeCourseHierarchy));
   const [serverCourses, setServerCourses] = useState([]);
+  const [publicCoursesPage, setPublicCoursesPage] = useState(1);
+  const [hasMorePublicCourses, setHasMorePublicCourses] = useState(false);
+  const [loadingMorePublicCourses, setLoadingMorePublicCourses] = useState(false);
   const [serverEnrollments, setServerEnrollments] = useState([]);
   const [courseApiError, setCourseApiError] = useState('');
   const [enrollmentApiError, setEnrollmentApiError] = useState('');
   const [enrolledCourses, setEnrolledCourses] = useState(() => [
     ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => (
-      typeof title === 'string' && isCbcSubjectCourse({ title })
+      typeof title === 'string' && isAcademyCourse(title)
     )),
   ]);
   const [courseStorageError, setCourseStorageError] = useState('');
   const [sessionReminders, setSessionReminders] = useState([]);
+  const [classSessions, setClassSessions] = useState(() => readStoredArray(classSessionStorageKey)
+    .filter((session) => session && typeof session === 'object'));
   const [joinedGroups, setJoinedGroups] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState('');
   const [selectedTopic, setSelectedTopic] = useState({ unitIndex: 0, moduleIndex: 0, topicIndex: 0 });
@@ -141,6 +144,10 @@ function TestDashboard() {
   const [studentCourseResponseLoading, setStudentCourseResponseLoading] = useState(false);
   const [studentCourseResponseError, setStudentCourseResponseError] = useState('');
   const [studentSubmissionPageLoading, setStudentSubmissionPageLoading] = useState(false);
+  const [studentSubmissionActivities, setStudentSubmissionActivities] = useState([]);
+  const [studentSubmissionPage, setStudentSubmissionPage] = useState(1);
+  const [hasMoreStudentSubmissionActivities, setHasMoreStudentSubmissionActivities] = useState(false);
+  const [loadingMoreStudentSubmissionActivities, setLoadingMoreStudentSubmissionActivities] = useState(false);
   const [studentActivityFeedback, setStudentActivityFeedback] = useState({});
   const [studentQuizAnswers, setStudentQuizAnswers] = useState({});
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
@@ -149,6 +156,17 @@ function TestDashboard() {
   const [offlineSavedCourseIds, setOfflineSavedCourseIds] = useState([]);
   const [offlineSyncMessage, setOfflineSyncMessage] = useState('');
   const [offlineSyncError, setOfflineSyncError] = useState('');
+  useEffect(() => {
+    const handleSessionStorage = (event) => {
+      if (event.key === classSessionStorageKey) {
+        setClassSessions(readStoredArray(classSessionStorageKey)
+          .filter((session) => session && typeof session === 'object'));
+      }
+    };
+    window.addEventListener('storage', handleSessionStorage);
+    return () => window.removeEventListener('storage', handleSessionStorage);
+  }, []);
+
   const instructorCourseSource = [
     ...serverCourses,
     ...instructorCourses.filter((course) => !serverCourses.some((remoteCourse) => (
@@ -158,10 +176,7 @@ function TestDashboard() {
   const publishedInstructorCourses = instructorCourseSource
     .filter((course) => course.status === 'published'
       && course.visibility === 'Public'
-      && isCbcSubjectCourse(course)
-      && (user.grade
-        ? course.grade == null || Number(course.grade) === Number(user.grade)
-        : course.grade == null))
+      && isAcademyCourse(course))
     .map((course) => {
       const normalizedCourse = normalizeCourseHierarchy(course);
       return {
@@ -171,31 +186,38 @@ function TestDashboard() {
         initials: course.initials || course.title.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase(),
       };
     });
-  const courseCatalog = publishedInstructorCourses;
+  const courseCatalog = academyCourses.map((academyCourse) => (
+    publishedInstructorCourses.find((course) => course.title.trim().toLowerCase() === academyCourse.title.toLowerCase()) || {
+      id: `academy-${academyCourse.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      title: academyCourse.title,
+      description: academyCourse.description,
+      category: 'Professional course',
+      status: 'published',
+      visibility: 'Public',
+      units: [],
+      color: academyCourse.color,
+      initials: academyCourse.initials,
+    }
+  ));
   const activeCourse = courseCatalog.find((course) => course.title === selectedCourse);
   const activeCourseCatalogId = activeCourse?.catalogId;
   const activeCourseServerEnrolled = activeCourseCatalogId
     ? serverEnrollments.some((enrollment) => enrollment.course?.catalogId === activeCourseCatalogId)
     : false;
-  const cbcEnrollmentCatalogIds = [...new Set(serverEnrollments
-    .filter((enrollment) => isCbcSubjectCourse(enrollment.course))
+  const enrolledCatalogIds = [...new Set(serverEnrollments
+    .filter((enrollment) => isAcademyCourse(enrollment.course))
     .map((enrollment) => enrollment.course?.catalogId)
     .filter(Boolean))];
-  const serverEnrollmentCatalogIdsKey = JSON.stringify(cbcEnrollmentCatalogIds);
+  const serverEnrollmentCatalogIdsKey = JSON.stringify(enrolledCatalogIds);
   const isEnrolledInCourse = (course) => (
     course.catalogId
       ? serverEnrollments.some((enrollment) => enrollment.course?.catalogId === course.catalogId)
       : enrolledCourses.includes(course.title)
   );
-  const getPublishedSubjectCourses = (subject) => publishedInstructorCourses.filter((course) => (
-    (course.learningArea || '').trim().toLowerCase() === subject.toLowerCase()
-    || course.title.toLowerCase().startsWith(`${subject.toLowerCase()} - grade `)
+  const getAvailableCourses = (title) => courseCatalog.filter((course) => (
+    course.title.trim().toLowerCase() === title.toLowerCase()
   ));
-  const enrolledCbcSubjects = studentCbcBands.flatMap((band) => band.subjects.map((subject) => ({
-    band,
-    subject,
-    course: getPublishedSubjectCourses(subject).find(isEnrolledInCourse),
-  })).filter((item) => item.course));
+  const enrolledAcademyCourses = courseCatalog.filter(isEnrolledInCourse);
 
   useEffect(() => {
     let active = true;
@@ -282,7 +304,7 @@ function TestDashboard() {
       if (event.key === studentEnrollmentsStorageKey) {
         setEnrolledCourses([
           ...readStoredArray(studentEnrollmentsStorageKey).filter((title) => (
-            typeof title === 'string' && isCbcSubjectCourse({ title })
+            typeof title === 'string' && isAcademyCourse(title)
           )),
         ]);
       }
@@ -300,10 +322,12 @@ function TestDashboard() {
     let active = true;
     if (!localStorage.getItem('jwt_token')) return () => { active = false; };
 
-    learningApi.get('/api/learning/courses/public')
+    learningApi.get('/api/learning/courses/public', { params: { page: 1, limit: 20 } })
       .then(({ data }) => {
         if (active) {
           setServerCourses(Array.isArray(data.courses) ? data.courses : []);
+          setPublicCoursesPage(data.pagination?.page || 1);
+          setHasMorePublicCourses(Boolean(data.pagination?.hasNextPage));
           setCourseApiError('');
         }
       })
@@ -312,11 +336,11 @@ function TestDashboard() {
         if (active) setCourseApiError(getLearningApiError(error, 'Published courses could not be loaded from the server.'));
       });
 
-    learningApi.get('/api/learning/enrollments')
-      .then(({ data }) => {
+    getAllPages('/api/learning/enrollments', 'enrollments')
+      .then((enrollments) => {
         if (active) {
-          setServerEnrollments(Array.isArray(data.enrollments) ? data.enrollments : []);
-          cacheOfflineEnrollments(studentUserId, Array.isArray(data.enrollments) ? data.enrollments : []).catch((error) => {
+          setServerEnrollments(enrollments);
+          cacheOfflineEnrollments(studentUserId, enrollments).catch((error) => {
             console.error('Could not cache learner enrollment data.', error);
           });
           setEnrollmentApiError('');
@@ -367,8 +391,8 @@ function TestDashboard() {
       .finally(() => {
         if (active) setStudentCourseActivityLoading(false);
       });
-    learningApi.get(`/api/learning/courses/${encodeURIComponent(activeCourseCatalogId)}/activity-responses`)
-      .then(({ data }) => {
+    getAllActivityResponsePages(`/api/learning/courses/${encodeURIComponent(activeCourseCatalogId)}/activity-responses`)
+      .then((data) => {
         if (active) {
           setStudentCourseResponses((current) => ({
             ...current,
@@ -393,39 +417,36 @@ function TestDashboard() {
   }, [activeSection, activeCourseCatalogId, activeCourseServerEnrolled, activeCourseTab]);
   useEffect(() => {
     const catalogIds = JSON.parse(serverEnrollmentCatalogIdsKey);
-    if (activeSection !== 'Submissions' && activeSection !== 'My Portfolio') return undefined;
+    if (activeSection !== 'Submissions') return undefined;
     setStudentCourseResponseError('');
     if (!catalogIds.length) {
+      setStudentSubmissionActivities([]);
+      setStudentSubmissionPage(1);
+      setHasMoreStudentSubmissionActivities(false);
       setStudentSubmissionPageLoading(false);
       return undefined;
     }
     let active = true;
+    setStudentSubmissionActivities([]);
+    setStudentSubmissionPage(1);
+    setHasMoreStudentSubmissionActivities(false);
     setStudentSubmissionPageLoading(true);
-    Promise.all(catalogIds.map(async (catalogId) => {
-      try {
-        const [activitiesResult, responsesResult] = await Promise.all([
-          learningApi.get(`/api/learning/courses/${encodeURIComponent(catalogId)}/activities`),
-          learningApi.get(`/api/learning/courses/${encodeURIComponent(catalogId)}/activity-responses`),
-        ]);
+    const academyCatalogIds = new Set(JSON.parse(serverEnrollmentCatalogIdsKey));
+    learningApi.get('/api/learning/student/course-activity-summary', {
+      params: { page: 1, limit: 20 },
+    })
+      .then(({ data }) => {
         if (!active) return;
-        const responseData = responsesResult.data || {};
-        setStudentCourseActivities((current) => ({
-          ...current,
-          [catalogId]: Array.isArray(activitiesResult.data.activities) ? activitiesResult.data.activities : [],
-        }));
-        setStudentCourseResponses((current) => ({
-          ...current,
-          [catalogId]: {
-            submissions: Array.isArray(responseData.submissions) ? responseData.submissions : [],
-            quizAttempts: Array.isArray(responseData.quizAttempts) ? responseData.quizAttempts : [],
-            discussionPosts: Array.isArray(responseData.discussionPosts) ? responseData.discussionPosts : [],
-          },
-        }));
-      } catch (error) {
-        console.error(`Could not load persisted activities for course ${catalogId}.`, error);
+        setStudentSubmissionActivities(Array.isArray(data.activities)
+          ? data.activities.filter((activity) => academyCatalogIds.has(activity.catalogId))
+          : []);
+        setStudentSubmissionPage(data.pagination?.page || 1);
+        setHasMoreStudentSubmissionActivities(Boolean(data.pagination?.hasNextPage));
+      })
+      .catch((error) => {
+        console.error('Could not load enrolled course activities and responses.', error);
         if (active) setStudentCourseResponseError(getLearningApiError(error, 'Course activities and submissions could not be loaded.'));
-      }
-    }))
+      })
       .finally(() => {
         if (active) setStudentSubmissionPageLoading(false);
       });
@@ -434,7 +455,7 @@ function TestDashboard() {
 
   useEffect(() => {
     try {
-      writeStoredArray(studentEnrollmentsStorageKey, enrolledCourses.filter((title) => isCbcSubjectCourse({ title })));
+      writeStoredArray(studentEnrollmentsStorageKey, enrolledCourses.filter(isAcademyCourse));
       setCourseStorageError('');
     } catch (error) {
       console.error('Could not save student course enrollments to browser storage.', error);
@@ -476,6 +497,54 @@ function TestDashboard() {
         ? current.filter((courseTitle) => courseTitle !== course.title)
         : [...current, course.title]
     ));
+  };
+
+  const loadMorePublicCourses = async () => {
+    if (!hasMorePublicCourses || loadingMorePublicCourses) return;
+    setLoadingMorePublicCourses(true);
+    try {
+      const { data } = await learningApi.get('/api/learning/courses/public', {
+        params: { page: publicCoursesPage + 1, limit: 20 },
+      });
+      const nextCourses = Array.isArray(data.courses) ? data.courses : [];
+      setServerCourses((current) => {
+        const coursesById = new Map(current.map((item) => [item.catalogId || item.id, item]));
+        nextCourses.forEach((item) => coursesById.set(item.catalogId || item.id, item));
+        return [...coursesById.values()];
+      });
+      setPublicCoursesPage(data.pagination?.page || publicCoursesPage + 1);
+      setHasMorePublicCourses(Boolean(data.pagination?.hasNextPage));
+      setCourseApiError('');
+    } catch (error) {
+      console.error('Could not load more published courses.', error);
+      setCourseApiError(getLearningApiError(error, 'More published courses could not be loaded.'));
+    } finally {
+      setLoadingMorePublicCourses(false);
+    }
+  };
+
+  const loadMoreStudentSubmissionActivities = async () => {
+    if (!hasMoreStudentSubmissionActivities || loadingMoreStudentSubmissionActivities) return;
+    setLoadingMoreStudentSubmissionActivities(true);
+    try {
+      const { data } = await learningApi.get('/api/learning/student/course-activity-summary', {
+        params: { page: studentSubmissionPage + 1, limit: 20 },
+      });
+      setStudentSubmissionActivities((current) => [
+        ...current,
+        ...(Array.isArray(data.activities)
+          ? data.activities.filter((activity) => enrolledCatalogIds.includes(activity.catalogId))
+          : []),
+      ]);
+      setStudentSubmissionPage(data.pagination?.page || studentSubmissionPage + 1);
+      setHasMoreStudentSubmissionActivities(Boolean(data.pagination?.hasNextPage));
+      setStudentCourseResponseError('');
+    } catch (error) {
+      console.error('Could not load more course activities.', error);
+      setStudentCourseResponseError(getLearningApiError(error, 'More course activities could not be loaded.'));
+    } finally {
+      setLoadingMoreStudentSubmissionActivities(false);
+    }
   };
 
   const toggleSessionReminder = (title) => {
@@ -699,6 +768,25 @@ function TestDashboard() {
     ));
   };
 
+  const schedule = classSessions
+    .map((session) => {
+      const date = new Date(session.date || session.time);
+      return Number.isNaN(date.getTime()) ? null : {
+        ...session,
+        date,
+        day: date.toLocaleDateString('en', { day: '2-digit' }),
+        month: date.toLocaleDateString('en', { month: 'short' }).toUpperCase(),
+        time: date.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }),
+        color: 'purple',
+      };
+    })
+    .filter((session) => session && session.date >= new Date())
+    .sort((first, second) => first.date - second.date);
+  const calendarSessions = classSessions.map((session) => ({
+    ...session,
+    course: session.course || courseCatalog.find((course) => course.id === session.courseId)?.title || '',
+  }));
+
   const renderSection = () => {
     if (activeSection === 'Course modules') {
       const course = courseCatalog.find((item) => item.title === selectedCourse);
@@ -800,7 +888,7 @@ function TestDashboard() {
           )}
           {activeCourseTab === 'Content' && (course?.grade || course?.learningArea || course?.curriculum?.version || course?.curriculum?.sourceReference) && (
             <p className="student-curriculum-source">
-              Course alignment details: {course.grade ? `Grade ${course.grade}` : ''}{course.learningArea ? ` · ${course.learningArea}` : ''}{course.curriculum?.framework ? ` · ${course.curriculum.framework}` : ''}{course.curriculum?.version ? ` · Version ${course.curriculum.version}` : ''}{course.curriculum?.sourceReference ? ` · Source: ${course.curriculum.sourceReference}` : ''}{course.curriculum?.license ? ` · License: ${course.curriculum.license}` : ''}. Source details are provided by the course publisher and may require school verification.
+              Course information: {course.grade ? `Cohort ${course.grade}` : ''}{course.learningArea ? ` · ${course.learningArea}` : ''}{course.curriculum?.version ? ` · Version ${course.curriculum.version}` : ''}{course.curriculum?.sourceReference ? ` · Source: ${course.curriculum.sourceReference}` : ''}{course.curriculum?.license ? ` · License: ${course.curriculum.license}` : ''}. Source details are provided by the course publisher and may require school verification.
             </p>
           )}
           {activeCourseTab === 'Content' && (course?.units?.length ? (
@@ -1133,8 +1221,8 @@ function TestDashboard() {
             <div className="panel student-course-tab-panel student-course-notice">
               <span className="help-icon">?</span>
               <h2>Need help with this course?</h2>
-              <p>Contact the TusomeTec learning team for assistance.</p>
-              <a className="action-button" href="mailto:support@tusometec.com">Contact support</a>
+              <p>Contact the AReL Campus learning team for assistance.</p>
+              <a className="action-button" href="mailto:support@arelcampus.com">Contact support</a>
             </div>
           )}
         </section>
@@ -1146,22 +1234,22 @@ function TestDashboard() {
         <section className="section-page">
           <div className="section-intro">
             <span className="eyebrow">YOUR ACTIVE LEARNING</span>
-            <h1>My CBC subjects</h1>
-            <p>Open the subjects you are enrolled in.</p>
+            <h1>My courses</h1>
+            <p>Continue learning in the courses you have joined.</p>
           </div>
           {courseApiError && <p className="course-storage-error" role="alert">{courseApiError}</p>}
           {enrollmentApiError && <p className="course-storage-error" role="alert">{enrollmentApiError}</p>}
-          {enrolledCbcSubjects.length ? (
-            <div className="student-cbc-subject-grid">
-              {enrolledCbcSubjects.map(({ band, subject, course }) => (
-                <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
-                  <strong>{subject}</strong>
-                  <small>{course.grade ? `Grade ${course.grade}` : band.gradeRange}</small>
-                  <button className="action-button" onClick={() => openCourse(course.title)} type="button">Open subject</button>
+          {enrolledAcademyCourses.length ? (
+            <div className="student-course-grid">
+              {enrolledAcademyCourses.map((course) => (
+                <article className="student-course-card" key={course.catalogId || course.id}>
+                  <strong>{course.title}</strong>
+                  <small>{course.category || 'Course'}</small>
+                  <button className="action-button" onClick={() => openCourse(course.title)} type="button">Open course</button>
                 </article>
               ))}
             </div>
-          ) : <div className="panel section-empty"><p>You are not enrolled in any CBC courses yet.</p><button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">Explore CBC subjects</button></div>}
+          ) : <div className="panel section-empty"><p>You have not joined a course yet.</p><button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">Explore courses</button></div>}
         </section>
       );
     }
@@ -1170,41 +1258,48 @@ function TestDashboard() {
       return (
         <section className="section-page">
           <div className="section-intro">
-            <span className="eyebrow">KENYA CBC CURRICULUM</span>
-            <h1>Explore CBC subjects</h1>
-            <p>Browse your grade-band subjects and open courses published by your instructor.</p>
+            <span className="eyebrow">LEARN SOMETHING NEW</span>
+            <h1>Explore courses</h1>
+            <p>Choose a learning path and join a course published by your instructor.</p>
           </div>
           {courseApiError && <p className="course-storage-error" role="alert">{courseApiError}</p>}
           {enrollmentApiError && <p className="course-storage-error" role="alert">{enrollmentApiError}</p>}
-          <section className="student-cbc-catalog" aria-label="CBC subjects">
-            <div className="student-cbc-heading">
-              <div><h2>Kenya CBC subjects</h2><p>{learnerBand ? `Subjects for Grade ${learnerGrade} · ${learnerBand.label}` : 'Browse subjects by grade band'}</p></div>
+          <section className="student-course-catalog" aria-label="Available courses">
+            <div className="student-course-catalog-heading">
+              <div><h2>Available courses</h2><p>Choose from our six professional learning paths.</p></div>
             </div>
-            {studentCbcBands.map((band) => (
-              <div className="student-cbc-band" key={band.id}>
-                {!learnerBand && <h3>{band.label}<small>{band.gradeRange}</small></h3>}
-                <div className="student-cbc-subject-grid">
-                  {band.subjects.map((subject) => {
-                    const offerings = getPublishedSubjectCourses(subject);
-                    return (
-                      <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
-                        <strong>{subject}</strong>
-                        <small>{learnerGrade ? `Grade ${learnerGrade}` : band.gradeRange}</small>
-                        {offerings.length ? offerings.map((course) => (
-                          <div className="student-cbc-offering" key={course.catalogId || course.id}>
-                            <small>{course.grade ? `Grade ${course.grade} course` : 'Published course'}</small>
-                            <button className="text-link" type="button" onClick={() => openCourse(course.title)}>Open subject <Icon name="arrow" size={14} /></button>
-                            <button className={`action-button${isEnrolledInCourse(course) ? ' secondary' : ''}`} type="button" onClick={() => toggleEnrollment(course)}>
-                              {isEnrolledInCourse(course) ? 'Enrolled · Remove' : 'Enroll'}
-                            </button>
-                          </div>
-                        )) : <span className="student-cbc-unavailable">No published course yet</span>}
-                      </article>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+            <div className="student-course-grid">
+              {academyCourses.map((academyCourse) => {
+                const offerings = getAvailableCourses(academyCourse.title);
+                return (
+                  <article className="student-course-card" key={academyCourse.title}>
+                    <span className={`course-cover ${academyCourse.color}`}><span>{academyCourse.initials}</span></span>
+                    <span className="course-category">Professional course</span>
+                    <strong>{academyCourse.title}</strong>
+                    <p>{academyCourse.description}</p>
+                    {offerings.length ? offerings.map((course) => (
+                      <div className="student-course-offering" key={course.catalogId || course.id}>
+                        <small>{course.catalogId ? `${course.units?.length || 0} learning units` : 'Course content is being prepared'}</small>
+                        <button className="text-link" type="button" onClick={() => openCourse(course.title)}>Open course <Icon name="arrow" size={14} /></button>
+                        <button className={`action-button${isEnrolledInCourse(course) ? ' secondary' : ''}`} type="button" onClick={() => toggleEnrollment(course)}>
+                          {isEnrolledInCourse(course) ? 'Enrolled · Remove' : 'Enroll'}
+                        </button>
+                      </div>
+                    )) : <span className="student-course-unavailable">Course content is being prepared</span>}
+                  </article>
+                );
+              })}
+            </div>
+            {hasMorePublicCourses && (
+              <button
+                className="action-button"
+                type="button"
+                onClick={loadMorePublicCourses}
+                disabled={loadingMorePublicCourses}
+              >
+                {loadingMorePublicCourses ? 'Loading courses…' : 'Load more courses'}
+              </button>
+            )}
           </section>
         </section>
       );
@@ -1215,162 +1310,20 @@ function TestDashboard() {
         <section className="section-page">
           <div className="section-intro">
             <span className="eyebrow">YOUR LEARNING CALENDAR</span>
-            <h1>Upcoming Classes</h1>
-            <p>View your upcoming live classes and set reminders.</p>
+            <h1>Class sessions</h1>
+            <p>Browse past, current, and upcoming live classes by month.</p>
           </div>
-          <div className="panel section-list-panel">
-            <h2 className="timeline-heading">Live classes</h2>
-            {schedule.map((item) => {
-              const hasReminder = sessionReminders.includes(item.title);
-              return (
-                <article className="section-list-item" key={item.title}>
-                  <div className={`date-tile ${item.color}`}><strong>{item.day}</strong><span>{item.month}</span></div>
-                  <div className="section-list-info">
-                    <h2>{item.title}</h2>
-                    <p><Icon name="clock" size={14} /> {item.time}</p>
-                  </div>
-                  <button className={`action-button${hasReminder ? ' secondary' : ''}`} onClick={() => toggleSessionReminder(item.title)} type="button">
-                    {hasReminder ? 'Reminder set' : 'Remind me'}
-                  </button>
-                </article>
-              );
-            })}
-            {!schedule.length && <p className="section-empty">No classes are scheduled yet.</p>}
-          </div>
-        </section>
-      );
-    }
-
-    if (activeSection === 'My Portfolio') {
-      const portfolioCourses = cbcEnrollmentCatalogIds.map((catalogId) => {
-        const enrollment = serverEnrollments.find((item) => item.course?.catalogId === catalogId);
-        const activities = studentCourseActivities[catalogId] || [];
-        const activityById = new Map(activities.map((activity) => [activity.serverId, activity]));
-        const outcomesById = new Map((enrollment?.course?.units || []).flatMap((unit) => (
-          (unit.specificLearningOutcomes || []).map((outcome) => [outcome.id, outcome.description])
-        )));
-        const responses = studentCourseResponses[catalogId] || { submissions: [], quizAttempts: [] };
-        const records = [
-          ...responses.submissions.map((submission) => ({
-            ...submission,
-            recordType: 'submission',
-            activity: activityById.get(submission.activityId),
-          })),
-          ...responses.quizAttempts.map((attempt) => ({
-            ...attempt,
-            recordType: 'quiz',
-            activity: activityById.get(attempt.activityId),
-          })),
-        ].sort((first, second) => new Date(second.submittedAt) - new Date(first.submittedAt));
-        return {
-          catalogId,
-          course: enrollment?.course,
-          title: enrollment?.course?.title || 'Enrolled course',
-          records: records.map((record) => {
-            const outcomeIds = record.learningOutcomeIds || record.activity?.learningOutcomeIds || [];
-            return {
-              ...record,
-              outcomeDescriptions: outcomeIds.map((id) => outcomesById.get(id)).filter(Boolean),
-            };
-          }),
-        };
-      });
-
-      return (
-        <section className="section-page">
-          <div className="section-intro">
-            <span className="eyebrow">YOUR LEARNING JOURNEY</span>
-            <h1>My Learning Portfolio</h1>
-            <p>Review your submitted work, practical evidence, quiz results, and teacher feedback.</p>
-          </div>
-          {studentSubmissionPageLoading && <p role="status">Loading your learning portfolio…</p>}
-          {studentCourseResponseError && <p className="course-storage-error" role="alert">{studentCourseResponseError}</p>}
-          {!cbcEnrollmentCatalogIds.length && (
-            <div className="panel section-empty">Enroll in a published CBC course to start building your learning portfolio.</div>
-          )}
-          {portfolioCourses.map((course) => (
-            <section className="panel portfolio-course" key={course.catalogId}>
-              <div className="portfolio-course-heading">
-                <h2>{course.title}</h2>
-                {(course.course?.grade || course.course?.learningArea) && (
-                  <p>{[
-                    course.course.grade ? `Grade ${course.course.grade}` : '',
-                    course.course.learningArea,
-                  ].filter(Boolean).join(' · ')}</p>
-                )}
-              </div>
-              {course.records.map((record) => (
-                <article className="portfolio-record" key={`${record.recordType}-${record.id}`}>
-                  <div className="stat-icon stat-purple">
-                    <Icon name={record.recordType === 'quiz' ? 'check' : 'upload'} size={18} />
-                  </div>
-                  <div className="portfolio-record-info">
-                    <h3>{record.activity?.title || record.activityTitle || (record.recordType === 'quiz' ? 'Quiz' : 'Submission')}</h3>
-                    <p>
-                      {record.recordType === 'quiz'
-                        ? `Quiz · ${record.score}% · Attempt ${record.attemptNumber}`
-                        : `${record.type || record.activity?.type || 'Assignment'} · ${record.status}`}
-                      {' · '}{record.submittedAt ? new Date(record.submittedAt).toLocaleDateString() : 'Date unavailable'}
-                    </p>
-                    {record.recordType === 'submission' && record.grade !== undefined && <p>Teacher grade: {record.grade}%</p>}
-                    {record.outcomeDescriptions.length > 0
-                      ? <p>Learning outcomes: {record.outcomeDescriptions.join('; ')}</p>
-                      : <p>No learning outcomes linked to this activity.</p>}
-                    {record.responseText && <p className="portfolio-evidence">{record.responseText}</p>}
-                    {record.file && (
-                      <button className="text-link portfolio-file-link" type="button" onClick={async () => {
-                        try {
-                          const { data } = await learningApi.get(record.file.downloadUrl, { responseType: 'blob' });
-                          const url = URL.createObjectURL(data);
-                          const link = document.createElement('a');
-                          link.href = url;
-                          link.download = record.file.originalName;
-                          link.click();
-                          URL.revokeObjectURL(url);
-                        } catch (error) {
-                          console.error('Could not download portfolio evidence.', error);
-                          setStudentCourseResponseError(getLearningApiError(error, 'Portfolio evidence could not be downloaded.'));
-                        }
-                      }}>
-                        View evidence: {record.file.originalName}
-                      </button>
-                    )}
-                    {record.rubricScores?.map((rubricScore) => {
-                      const criterion = (record.rubricCriteria || []).find((item) => item.id === rubricScore.criterionId);
-                      return criterion
-                        ? <p key={rubricScore.criterionId}>Rubric · {criterion.label}: {rubricScore.score}/{criterion.maxScore}</p>
-                        : null;
-                    })}
-                    {record.feedback && <p className="portfolio-feedback">Teacher feedback: {record.feedback}</p>}
-                  </div>
-                </article>
-              ))}
-              {!studentSubmissionPageLoading && !course.records.length && (
-                <p className="section-empty">Your submissions and quiz results for this course will appear here.</p>
-              )}
-            </section>
-          ))}
+          <ClassSessionCalendar
+            sessions={calendarSessions}
+            isReminderSet={(session) => sessionReminders.includes(session.title)}
+            onReminderToggle={(session) => toggleSessionReminder(session.title)}
+          />
         </section>
       );
     }
 
     if (activeSection === 'Submissions') {
-      if (cbcEnrollmentCatalogIds.length) {
-        const enrolledActivities = cbcEnrollmentCatalogIds.flatMap((catalogId) => {
-          const enrollment = serverEnrollments.find((item) => item.course?.catalogId === catalogId);
-          const activities = studentCourseActivities[catalogId] || [];
-          const outcomesById = new Map((enrollment?.course?.units || []).flatMap((unit) => (
-            (unit.specificLearningOutcomes || []).map((outcome) => [outcome.id, outcome.description])
-          )));
-          return activities.map((activity) => ({
-            ...activity,
-            catalogId,
-            courseTitle: enrollment?.course?.title || 'Enrolled course',
-            learningOutcomeDescriptions: (activity.learningOutcomeIds || [])
-              .map((id) => outcomesById.get(id))
-              .filter(Boolean),
-          }));
-        });
+      if (enrolledCatalogIds.length) {
         return (
           <section className="section-page">
             <div className="section-intro">
@@ -1381,11 +1334,14 @@ function TestDashboard() {
             {studentSubmissionPageLoading && <p role="status">Loading your enrolled course activities…</p>}
             {studentCourseResponseError && <p className="course-storage-error" role="alert">{studentCourseResponseError}</p>}
             <div className="panel section-list-panel">
-              {enrolledActivities.map((activity) => {
-                const responses = studentCourseResponses[activity.catalogId] || { submissions: [], quizAttempts: [], discussionPosts: [] };
-                const submissionsForActivity = responses.submissions.filter((item) => item.activityId === activity.serverId);
-                const attemptsForActivity = responses.quizAttempts.filter((item) => item.activityId === activity.serverId);
-                const postsForActivity = responses.discussionPosts.filter((item) => item.activityId === activity.serverId);
+              {studentSubmissionActivities.map((activity) => {
+                const enrollment = serverEnrollments.find((item) => item.course?.catalogId === activity.catalogId);
+                const outcomesById = new Map((enrollment?.course?.units || []).flatMap((unit) => (
+                  (unit.specificLearningOutcomes || []).map((outcome) => [outcome.id, outcome.description])
+                )));
+                const outcomeDescriptions = (activity.learningOutcomeIds || [])
+                  .map((id) => outcomesById.get(id))
+                  .filter(Boolean);
                 const activitySection = activity.type === 'Practical Task' ? 'Practical tasks' : activity.type === 'Assignment' ? 'Assignments' : activity.type === 'Quiz' ? 'Quizzes' : 'Discussions';
                 return (
                   <article className="section-list-item" key={activity.serverId}>
@@ -1393,13 +1349,13 @@ function TestDashboard() {
                     <div className="section-list-info">
                       <h2>{activity.title}</h2>
                       <p>{activity.courseTitle} · {activity.type}</p>
-                      {activity.learningOutcomeDescriptions.length > 0 && (
-                        <p>Learning outcomes: {activity.learningOutcomeDescriptions.join('; ')}</p>
+                      {outcomeDescriptions.length > 0 && (
+                        <p>Learning outcomes: {outcomeDescriptions.join('; ')}</p>
                       )}
                       {activity.dueDate && <p>Due {new Date(`${activity.dueDate}T00:00:00`).toLocaleDateString()}</p>}
-                      {(activity.type === 'Assignment' || activity.type === 'Practical Task') && <p>{submissionsForActivity.length ? `${submissionsForActivity.length} submission${submissionsForActivity.length === 1 ? '' : 's'} saved` : 'Not submitted'}</p>}
-                      {activity.type === 'Quiz' && <p>{attemptsForActivity.length ? `Latest score: ${attemptsForActivity[0].score}% · ${attemptsForActivity.length} attempt${attemptsForActivity.length === 1 ? '' : 's'}` : 'Not attempted'}</p>}
-                      {activity.type === 'Discussion' && <p>{postsForActivity.length} post{postsForActivity.length === 1 ? '' : 's'}</p>}
+                      {(activity.type === 'Assignment' || activity.type === 'Practical Task') && <p>{activity.submissionCount ? `${activity.submissionCount} submission${activity.submissionCount === 1 ? '' : 's'} saved` : 'Not submitted'}</p>}
+                      {activity.type === 'Quiz' && <p>{activity.quizAttemptCount ? `Latest score: ${activity.latestQuizScore}% · ${activity.quizAttemptCount} attempt${activity.quizAttemptCount === 1 ? '' : 's'}` : 'Not attempted'}</p>}
+                      {activity.type === 'Discussion' && <p>{activity.discussionPostCount} post{activity.discussionPostCount === 1 ? '' : 's'}</p>}
                     </div>
                     <button className="action-button" type="button" onClick={() => {
                       const courseTitle = activity.courseTitle;
@@ -1409,7 +1365,17 @@ function TestDashboard() {
                   </article>
                 );
               })}
-              {!studentSubmissionPageLoading && !enrolledActivities.length && <p className="section-empty">There are no published activities in your enrolled courses yet.</p>}
+              {!studentSubmissionPageLoading && !studentSubmissionActivities.length && <p className="section-empty">There are no published activities in your enrolled courses yet.</p>}
+              {hasMoreStudentSubmissionActivities && (
+                <button
+                  className="action-button"
+                  type="button"
+                  onClick={loadMoreStudentSubmissionActivities}
+                  disabled={loadingMoreStudentSubmissionActivities}
+                >
+                  {loadingMoreStudentSubmissionActivities ? 'Loading activities…' : 'Load more activities'}
+                </button>
+              )}
             </div>
           </section>
         );
@@ -1418,12 +1384,12 @@ function TestDashboard() {
       return (
         <section className="section-page">
           <div className="section-intro">
-            <span className="eyebrow">CBC COURSEWORK</span>
+            <span className="eyebrow">YOUR COURSEWORK</span>
             <h1>Submissions</h1>
-            <p>Activities published by your instructor for your CBC courses will appear here.</p>
+            <p>Activities published by your instructor for your courses will appear here.</p>
           </div>
           <div className="panel section-list-panel">
-            <p className="section-empty">There are no submissions or assignments in your CBC courses yet.</p>
+            <p className="section-empty">There are no submissions or assignments in your courses yet.</p>
           </div>
         </section>
       );
@@ -1466,7 +1432,7 @@ function TestDashboard() {
           <div className="section-intro">
             <span className="eyebrow">LEARN WITH YOUR PEERS</span>
             <h1>Study groups</h1>
-            <p>Join a group to connect with other CBC learners.</p>
+            <p>Join a group to connect with other learners.</p>
           </div>
           <div className="section-card-grid">
             {studyGroups.map((group) => {
@@ -1489,7 +1455,7 @@ function TestDashboard() {
                 </article>
               );
             })}
-            {!studyGroups.length && <p className="panel section-empty">No CBC study groups are available yet.</p>}
+            {!studyGroups.length && <p className="panel section-empty">No study groups are available yet.</p>}
           </div>
         </section>
       );
@@ -1525,8 +1491,8 @@ function TestDashboard() {
           <div className="panel certificates-panel">
             <span className="certificate-placeholder"><Icon name="certificate" size={28} /></span>
             <h2>Your certificates will appear here</h2>
-            <p>Finish all lessons in a CBC course to unlock its certificate. Your CBC courses are still in progress.</p>
-            <button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">View CBC subjects</button>
+            <p>Finish all lessons in a course to unlock its certificate. Your courses are still in progress.</p>
+            <button className="action-button" onClick={() => setActiveSection('Explore courses')} type="button">Explore courses</button>
           </div>
         </section>
       );
@@ -1536,16 +1502,16 @@ function TestDashboard() {
   };
 
   return (
-    <div className={`student-dashboard student-band-${learningBand}`} id="overview">
+    <div className="student-dashboard" id="overview">
       <aside className="dashboard-sidebar">
-        <a className="dashboard-brand" href="#overview" aria-label="Tusome home">
-          <span className="brand-mark">t</span>
-          <span>Tusome<span className="brand-accent">Tec</span></span>
+        <a className="dashboard-brand" href="#overview" aria-label="AReL Campus home">
+          <img className="brand-mark" src="/apple-touch-icon.png" alt="" />
+          <span>AReL<span className="brand-accent"> Campus</span></span>
         </a>
 
         <div className="sidebar-label">LEARNING SPACE</div>
         <nav className="dashboard-nav" aria-label="Student dashboard">
-          {navigation.map((item) => (
+          {sidebarNavigation.map((item) => (
             <button
               aria-current={activeSection === item.label ? 'page' : undefined}
               className={`dashboard-nav-link${activeSection === item.label ? ' is-active' : ''}`}
@@ -1555,8 +1521,7 @@ function TestDashboard() {
             >
               <Icon name={item.icon} size={19} />
               <span>{item.label}</span>
-              {item.label === 'Explore courses' && <span className="nav-count">{studentCbcBands.reduce((count, band) => count + band.subjects.length, 0)}</span>}
-              {item.label === 'Notifications & messages' && <span className="nav-count">{studentMessages.filter((message) => !readMessages.includes(message.id)).length}</span>}
+              {item.label === 'Explore courses' && <span className="nav-count">{academyCourses.length}</span>}
             </button>
           ))}
         </nav>
@@ -1565,7 +1530,7 @@ function TestDashboard() {
           <div className="help-icon">?</div>
           <strong>Need a hand?</strong>
           <p>Our learning team is here to help you.</p>
-          <a href="mailto:support@tusometec.com">Get support <Icon name="arrow" size={15} /></a>
+          <a href="mailto:support@arelcampus.com">Get support <Icon name="arrow" size={15} /></a>
         </div>
 
         <button className="sidebar-logout" onClick={handleLogout} type="button">
@@ -1573,13 +1538,13 @@ function TestDashboard() {
           <span>Log out</span>
         </button>
       </aside>
-      <FloatingChatBot courseCount={enrolledCbcSubjects.length} />
+      <FloatingChatBot courseCount={enrolledAcademyCourses.length} />
 
       <main className="dashboard-main">
         <header className="dashboard-topbar">
           <div className="mobile-brand">
-            <span className="brand-mark">t</span>
-            <span>Tusome<span className="brand-accent">Tec</span></span>
+            <img className="brand-mark" src="/apple-touch-icon.png" alt="" />
+            <span>AReL<span className="brand-accent"> Campus</span></span>
           </div>
           <div className="dashboard-search">
             <Icon name="search" size={18} />
@@ -1642,22 +1607,18 @@ function TestDashboard() {
           {activeSection !== 'Dashboard' ? (
             <>
               {renderSection()}
-              <footer className="dashboard-footer">© 2026 TusomeTec <span>Made for curious minds.</span></footer>
+              <footer className="dashboard-footer">© 2026 AReL Campus <span>Made for curious minds.</span></footer>
             </>
           ) : (
             <>
+          <div className="student-overview-layout">
+            <div className="student-overview-main">
           <section className="welcome-banner">
             <div className="welcome-copy">
               <span className="eyebrow">TUESDAY, OCTOBER 14, 2026</span>
               <h1>Good morning, {firstName} <span aria-hidden="true">✦</span></h1>
-              <p>{learningBand === 'lower-primary'
-                ? 'Choose a short activity and ask your teacher or caregiver when you need help.'
-                : learningBand === 'upper-primary'
-                  ? 'Explore your projects, share your ideas, and keep building your learning portfolio.'
-                  : learningBand === 'junior-school'
-                    ? 'Study independently, follow your learning outcomes, and review feedback on your work.'
-                    : 'Your school will assign grade-level learning after your placement is set.'}</p>
-              <button className="welcome-link" onClick={() => setActiveSection('Explore courses')} type="button">Explore CBC subjects <Icon name="arrow" size={17} /></button>
+              <p>Pick up where you left off, explore a new skill, and keep building your learning journey.</p>
+              <button className="welcome-link" onClick={() => setActiveSection('Explore courses')} type="button">Explore courses <Icon name="arrow" size={17} /></button>
             </div>
             <div className="welcome-art" aria-hidden="true">
               <div className="art-sun" />
@@ -1671,7 +1632,7 @@ function TestDashboard() {
           <section className="stats-grid" aria-label="Learning summary">
             <article className="stat-card">
               <span className="stat-icon stat-purple"><Icon name="book" size={19} /></span>
-              <div><span className="stat-label">Enrolled CBC subjects</span><strong>{enrolledCbcSubjects.length}</strong><span className="stat-note">Keep exploring</span></div>
+              <div><span className="stat-label">Enrolled courses</span><strong>{enrolledAcademyCourses.length}</strong><span className="stat-note">Keep exploring</span></div>
             </article>
             <article className="stat-card">
               <span className="stat-icon stat-blue"><Icon name="clock" size={19} /></span>
@@ -1690,37 +1651,23 @@ function TestDashboard() {
           <div className="dashboard-columns">
             <section className="panel courses-panel" id="courses">
               <div className="panel-heading">
-                <div><h2>My CBC subjects</h2><p>Pick up where you left off.</p></div>
+                <div><h2>My courses</h2><p>Pick up where you left off.</p></div>
                 <button onClick={() => setActiveSection('My courses')} className="text-link" type="button">View all <Icon name="arrow" size={16} /></button>
               </div>
-              <div className="student-cbc-subject-grid">
-                {enrolledCbcSubjects.map(({ band, subject, course }) => (
-                  <article className="student-cbc-subject" key={`${band.id}-${subject}`}>
-                    <strong>{subject}</strong>
-                    <small>{course.grade ? `Grade ${course.grade}` : band.gradeRange}</small>
+              <div className="student-course-grid">
+                {enrolledAcademyCourses.map((course) => (
+                  <article className="student-course-card enrolled-course-card" key={course.catalogId || course.id}>
+                    <span className="course-category">{course.category || 'Professional course'}</span>
+                    <strong>{course.title}</strong>
+                    <div className="course-progress-label"><span>{course.progress || 0}% complete</span><span>{course.units?.length || 0} units</span></div>
+                    <div className="progress-track"><span className={course.color || 'purple'} style={{ width: `${course.progress || 0}%` }} /></div>
                     <button className="text-link" onClick={() => resumeCourse(course.title)} type="button">Continue learning <Icon name="arrow" size={14} /></button>
                   </article>
                 ))}
-                {!enrolledCbcSubjects.length && <p className="section-empty">Enroll in a published CBC subject to see it here.</p>}
+                {!enrolledAcademyCourses.length && <p className="section-empty">Join a published course to see it here.</p>}
               </div>
             </section>
 
-            <section className="panel schedule-panel" id="schedule">
-              <div className="panel-heading">
-                <div><h2>Coming up</h2><p>Don’t miss your next learning moment.</p></div>
-                <button className="calendar-link" onClick={() => setActiveSection('Class sessions')} type="button" aria-label="Open learning calendar"><Icon name="calendar" size={18} /></button>
-              </div>
-              <div className="schedule-list">
-                {schedule.map((item) => (
-                  <article className="schedule-item" key={item.title}>
-                    <div className={`date-tile ${item.color}`}><strong>{item.day}</strong><span>{item.month}</span></div>
-                    <div className="schedule-info"><h3>{item.title}</h3><span><Icon name="clock" size={14} />{item.time}</span></div>
-                  </article>
-                ))}
-                {!schedule.length && <p className="section-empty">No classes are scheduled yet.</p>}
-              </div>
-              <button onClick={() => setActiveSection('Class sessions')} className="schedule-footer" type="button">Open my schedule <Icon name="arrow" size={16} /></button>
-            </section>
           </div>
 
           <section className="weekly-progress panel" id="progress">
@@ -1738,7 +1685,27 @@ function TestDashboard() {
               ))}
             </div>
           </section>
-          <footer className="dashboard-footer">© 2026 TusomeTec <span>Made for curious minds.</span></footer>
+            </div>
+            <aside className="student-overview-sidebar" aria-label="Coming up">
+              <section className="panel schedule-panel" id="schedule">
+                <div className="panel-heading">
+                  <div><h2>Coming up</h2><p>Don’t miss your next learning moment.</p></div>
+                  <button className="calendar-link" onClick={() => setActiveSection('Class sessions')} type="button" aria-label="Open learning calendar"><Icon name="calendar" size={18} /></button>
+                </div>
+                <div className="schedule-list">
+                  {schedule.map((item) => (
+                    <article className="schedule-item" key={item.title}>
+                      <div className={`date-tile ${item.color}`}><strong>{item.day}</strong><span>{item.month}</span></div>
+                      <div className="schedule-info"><h3>{item.title}</h3><span><Icon name="clock" size={14} />{item.time}</span></div>
+                    </article>
+                  ))}
+                  {!schedule.length && <p className="section-empty">No classes are scheduled yet.</p>}
+                </div>
+                <button onClick={() => setActiveSection('Class sessions')} className="schedule-footer" type="button">Open my schedule <Icon name="arrow" size={16} /></button>
+              </section>
+            </aside>
+          </div>
+          <footer className="dashboard-footer">© 2026 AReL Campus <span>Made for curious minds.</span></footer>
             </>
           )}
         </div>

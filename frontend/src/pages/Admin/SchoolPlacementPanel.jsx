@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import learningApi from '../../utils/learningApi';
+import learningApi, {
+  getAllActivityResponsePages,
+  getAllPages,
+} from '../../utils/learningApi';
 
 const errorMessage = (error, fallback) => error.response?.data?.message || fallback;
 
@@ -38,11 +41,11 @@ function getAttendanceRange(period, date = new Date()) {
 
 function downloadRoster(classroom, learners) {
   const rows = [
-    ['Name', 'Email', 'Grade', 'Stream', 'Academic year'],
+    ['Name', 'Email', 'Cohort', 'Stream', 'Academic year'],
     ...learners.map((learner) => [
       learner.name || '',
       learner.email || '',
-      `Grade ${classroom.grade}`,
+      `Cohort ${classroom.grade}`,
       classroom.stream,
       classroom.academicYear,
     ]),
@@ -51,7 +54,7 @@ function downloadRoster(classroom, learners) {
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `grade-${classroom.grade}-${classroom.stream}-roster.csv`;
+  link.download = `cohort-${classroom.grade}-${classroom.stream}-roster.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -88,18 +91,17 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
   const drawerRef = useRef(null);
 
   const refresh = useCallback(async () => {
-    const [schoolResponse, classroomResponse, userResponse] = await Promise.all([
+    const [schoolResponse, nextClassrooms, userResponse, nextCourses] = await Promise.all([
       learningApi.get('/api/schools/schools'),
-      learningApi.get('/api/schools/classrooms'),
+      getAllPages('/api/schools/classrooms', 'classrooms'),
       learningApi.get('/api/auth/admin/users'),
-      learningApi.get('/api/learning/courses/mine'),
+      getAllPages('/api/learning/courses/mine', 'courses'),
     ]);
     setSchools(schoolResponse.data.schools || []);
-    const nextClassrooms = classroomResponse.data.classrooms || [];
     setClassrooms(nextClassrooms);
     onClassroomCountChange?.(nextClassrooms.length);
     setUsers(userResponse.data || []);
-    setCourses(courseResponse.data.courses || []);
+    setCourses(nextCourses);
     setCoursesLoaded(true);
   }, [onClassroomCountChange]);
 
@@ -148,7 +150,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
       setSelectedClassroomId(data.classroom.id);
       setStreamDraft('');
       setOpenStreamGrade(null);
-      setMessage(`Stream added to Grade ${grade}. Assign its teachers and learners below.`);
+      setMessage(`Stream added to Cohort ${grade}. Assign its teachers and learners below.`);
     } catch (error) {
       console.error('Could not add classroom stream.', error);
       setErrorMessageText(errorMessage(error, 'Stream could not be added.'));
@@ -323,7 +325,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
       const [classlistResponse, activityResponse, responseResponse] = await Promise.all([
         learningApi.get(`${base}/classlist`),
         learningApi.get(`${base}/activities`),
-        learningApi.get(`${base}/activity-responses`),
+        getAllActivityResponsePages(`${base}/activity-responses`),
       ]);
       const students = (classlistResponse.data.students || [])
         .filter((student) => student.classroomId === selectedClassroom.id);
@@ -332,8 +334,8 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
         course,
         students,
         activities: activityResponse.data.activities || [],
-        submissions: (responseResponse.data.submissions || []).filter((item) => studentIds.has(item.student?.id)),
-        quizAttempts: (responseResponse.data.quizAttempts || []).filter((item) => studentIds.has(item.student?.id)),
+        submissions: (responseResponse.submissions || []).filter((item) => studentIds.has(item.student?.id)),
+        quizAttempts: (responseResponse.quizAttempts || []).filter((item) => studentIds.has(item.student?.id)),
       };
     }))
       .then((data) => {
@@ -395,14 +397,14 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
     <section className="school-placement-panel" aria-labelledby="school-placement-heading">
       <div className="panel-heading management-heading">
         <div>
-          <h3 id="school-placement-heading">Grade &amp; stream management</h3>
-          <p>Select a grade to view and manage its streams. {classrooms.length} stream{classrooms.length === 1 ? '' : 's'} available.</p>
+          <h3 id="school-placement-heading">Cohort &amp; stream management</h3>
+          <p>Select a cohort to view and manage its streams. {classrooms.length} stream{classrooms.length === 1 ? '' : 's'} available.</p>
         </div>
       </div>
       {errorMessageText && <p className="form-feedback is-error" role="alert">{errorMessageText}</p>}
       {message && <p className="form-feedback" role="status">{message}</p>}
       {selectedGrade === null ? (
-        <div className="grade-cards" aria-label="Grades">
+        <div className="grade-cards" aria-label="Cohorts">
           {Array.from({ length: 9 }, (_, index) => {
             const grade = index + 1;
             const streamCount = classrooms.filter((classroom) => classroom.grade === grade).length;
@@ -419,7 +421,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 }}
               >
                 <div className="grade-card-heading">
-                  <strong id={`grade-heading-${grade}`}>Grade {grade}</strong>
+                  <strong id={`grade-heading-${grade}`}>Cohort {grade}</strong>
                 </div>
                 <p>{streamCount} stream{streamCount === 1 ? '' : 's'}</p>
               </button>
@@ -439,9 +441,9 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                   setOpenStreamGrade(null);
                 }}
               >
-                Back to grades
+                Back to cohorts
               </button>
-              <h4 id="selected-grade-heading">Grade {selectedGrade}</h4>
+              <h4 id="selected-grade-heading">Cohort {selectedGrade}</h4>
               <button
                 className="add-stream-button"
                 type="button"
@@ -526,7 +528,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 <div className="section-title-block">
                   <span className="section-eyebrow">{selectedClassroom.schoolName} · {selectedClassroom.academicYear}</span>
                   <div className="section-title-line">
-                    <h3>Grade {selectedClassroom.grade} {selectedClassroom.stream}</h3>
+                    <h3>Cohort {selectedClassroom.grade} {selectedClassroom.stream}</h3>
                     <span className={`section-status-badge${selectedClassroomSchool?.activeAcademicYear === selectedClassroom.academicYear ? ' is-active' : ''}`}>
                       {selectedClassroomSchool?.activeAcademicYear === selectedClassroom.academicYear ? 'Active year' : 'Configured'}
                     </span>
@@ -572,7 +574,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                   <small>Across assigned course enrollments</small>
                 </article>
                 <article className="section-kpi-card">
-                  <span>Average grade</span>
+                  <span>Average score</span>
                   <strong>{courseDataLoading ? 'Loading…' : averageGrade === null ? '—' : `${averageGrade}%`}</strong>
                   <button
                     className="section-kpi-link"
@@ -661,7 +663,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                             <li key={learner._id}><strong>{learner.name}</strong><span>Average recorded score: {averageForStudent(learner._id)}%</span></li>
                           ))}
                         </ul>
-                      ) : <p>{gradedRecords.length ? 'No learners currently fall below the 60% score threshold.' : 'At-risk score alerts will appear after grade data is available.'}</p>}
+                      ) : <p>{gradedRecords.length ? 'No learners currently fall below the 60% score threshold.' : 'At-risk score alerts will appear after score data is available.'}</p>}
                       <p className="section-data-note">Instructor announcements are not available in the current data model.</p>
                     </article>
                   </div>
@@ -707,7 +709,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                     </div>
                     <div className="section-table-wrap">
                       <table className="section-roster-table">
-                        <thead><tr><th>STUDENT</th><th>ENROLLED</th><th>ATTENDANCE</th><th>PAYMENT</th><th>PROGRESS</th><th>GRADE</th><th>LAST ACTIVE</th></tr></thead>
+                        <thead><tr><th>STUDENT</th><th>ENROLLED</th><th>ATTENDANCE</th><th>PAYMENT</th><th>PROGRESS</th><th>COHORT</th><th>LAST ACTIVE</th></tr></thead>
                         <tbody>
                           {visibleRosterRows.map((learner) => {
                             const courseDates = courseData.flatMap(({ students }) => students
@@ -756,7 +758,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                                 </td>
                                 <td><span className="data-unavailable-badge">Not linked</span></td>
                                 <td>{learner.progress === null ? '—' : `${learner.progress}%`}</td>
-                                <td>Grade {selectedClassroom.grade}</td>
+                                <td>Cohort {selectedClassroom.grade}</td>
                                 <td>Not tracked</td>
                               </tr>
                             );
@@ -840,7 +842,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                       <div className="section-content-heading"><h4>Section settings</h4><span>Current placement details</span></div>
                       <dl className="section-settings-list">
                         <div><dt>School</dt><dd>{selectedClassroom.schoolName || 'Not recorded'}</dd></div>
-                        <div><dt>Grade and stream</dt><dd>Grade {selectedClassroom.grade} {selectedClassroom.stream}</dd></div>
+                        <div><dt>Cohort and stream</dt><dd>Cohort {selectedClassroom.grade} {selectedClassroom.stream}</dd></div>
                         <div><dt>Academic year</dt><dd>{selectedClassroom.academicYear}</dd></div>
                         <div><dt>Learning areas</dt><dd>{selectedClassroom.learningAreas?.join(', ') || 'Not configured'}</dd></div>
                         <div><dt>Capacity / enrollment rules</dt><dd>Not configured</dd></div>
@@ -865,14 +867,14 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                             {teachers.filter((teacher) => teacher._id !== selectedClassTeacher).map((teacher) => <option key={teacher._id} value={teacher._id}>{teacher.name} · {teacher.email}</option>)}
                           </select>
                         </label>
-                        <label>Students in Grade {selectedClassroom.grade}
+                        <label>Students in Cohort {selectedClassroom.grade}
                           <select multiple value={selectedLearners} onChange={(event) => setSelectedLearners([...event.target.selectedOptions].map((option) => option.value))}>
                             {learners.filter((learner) => learner.grade == null || learner.grade === selectedClassroom.grade || selectedLearners.includes(learner._id))
                               .map((learner) => <option key={learner._id} value={learner._id}>{learner.name} · {learner.email}</option>)}
                           </select>
                         </label>
                         <button type="submit" disabled={isSaving || !selectedClassroom}>Save assignments</button>
-                        <p className="policy-note">A learner can only be assigned to one current class. Assignment changes update their school, grade, and academic year.</p>
+                        <p className="policy-note">A learner can only be assigned to one current class. Assignment changes update their school, cohort, and academic year.</p>
                       </form>
                     </article>
                     <article className="section-content-card">
@@ -898,7 +900,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
             onClick={(event) => event.stopPropagation()}
           >
             <button className="drawer-close-button" type="button" onClick={() => setSelectedLearnerProfile(null)} aria-label="Close student profile">×</button>
-            <span className="section-eyebrow">Student profile · Grade {selectedClassroom?.grade} {selectedClassroom?.stream}</span>
+            <span className="section-eyebrow">Student profile · Cohort {selectedClassroom?.grade} {selectedClassroom?.stream}</span>
             <h3 id="student-drawer-heading">{selectedLearnerProfile.name || 'Name not provided'}</h3>
             <a href={`mailto:${selectedLearnerProfile.email}`}>{selectedLearnerProfile.email}</a>
             <dl className="section-settings-list">
@@ -925,7 +927,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
               const studentProgress = courseRecord?.students.find((student) => student.id === selectedLearnerProfile._id)?.progress;
               return <p key={course.catalogId}>{course.title}: {studentProgress == null ? 'Not enrolled' : `${studentProgress}% complete`}</p>;
             }) : <p>No courses are assigned to this stream.</p>}
-            <h4>Recorded average grade</h4>
+            <h4>Recorded average score</h4>
             <p>{averageForStudent(selectedLearnerProfile._id) === null ? 'No graded work' : `${averageForStudent(selectedLearnerProfile._id)}%`}</p>
           </aside>
         </div>

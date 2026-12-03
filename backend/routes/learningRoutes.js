@@ -1,5 +1,6 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
@@ -13,6 +14,7 @@ const DiscussionPost = require('../models/DiscussionPost');
 const AttendanceRecord = require('../models/AttendanceRecord');
 const Classroom = require('../models/Classroom');
 const User = require('../models/User');
+const { parsePagination, getPaginationMetadata } = require('../Utils/pagination');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
@@ -108,6 +110,47 @@ const learnerHasCoursePlacement = (user, course) => {
     if (course.classrooms?.length && !course.classrooms.some(classroom => classroom.equals(user.classroom))) return false;
     return true;
 };
+
+const learnerCoursePlacementFilter = user => {
+    const conditions = [
+        { $or: [{ grade: null }, { grade: user.grade ?? null }] },
+        { $or: [{ school: null }, { school: user.school ?? null }] },
+        {
+            $or: [
+                { academicYear: null },
+                { academicYear: '' },
+                ...(user.academicYear ? [{ academicYear: user.academicYear }] : [])
+            ]
+        },
+        {
+            $or: [
+                { classrooms: { $exists: false } },
+                { classrooms: { $size: 0 } },
+                ...(user.classroom ? [{ classrooms: user.classroom }] : [])
+            ]
+        }
+    ];
+    return { $and: conditions };
+};
+
+const comparableValue = value => {
+    if (value === null || value === undefined || typeof value !== 'object') return value;
+    if (value instanceof mongoose.Types.ObjectId) return String(value);
+    if (value instanceof Date) return value.toISOString();
+    if (Array.isArray(value)) return value.map(comparableValue);
+    const plainValue = typeof value.toObject === 'function'
+        ? value.toObject({ depopulate: true })
+        : value;
+    return Object.fromEntries(Object.keys(plainValue)
+        .filter(key => !['_id', '__v', 'createdAt', 'updatedAt'].includes(key) && plainValue[key] !== undefined)
+        .sort()
+        .map(key => [key, comparableValue(plainValue[key])]));
+};
+
+const courseUpdateIsUnchanged = (existing, update) => Object.entries(update).every(([key, value]) => {
+    const currentValue = key === 'units' ? normalizeCourseUnits(existing[key] || []) : existing[key];
+    return isDeepStrictEqual(comparableValue(currentValue), comparableValue(value));
+});
 
 const getInstructorCourseLearnerIds = async (course, instructor) => {
     if (!course.classrooms?.length) return null;
@@ -371,6 +414,21 @@ const serializeDiscussionPost = post => {
     };
 };
 
+const serializeCourseActivity = (activity, includeAnswers) => ({
+    id: activity.clientId,
+    serverId: asObjectId(activity._id),
+    type: activity.type,
+    title: activity.title,
+    instructions: activity.instructions,
+    dueDate: activity.dueDate ? activity.dueDate.toISOString().slice(0, 10) : '',
+    status: activity.status,
+    publishedAt: activity.publishedAt,
+    learningOutcomeIds: activity.learningOutcomeIds || [],
+    evidenceTypes: activity.evidenceTypes || [],
+    quizQuestions: serializeQuizQuestions(activity.quizQuestions || [], includeAnswers),
+    rubricCriteria: serializeRubricCriteria(activity.rubricCriteria)
+});
+
 const loadPublishedActivityForStudent = type => async (req, res, next) => {
     try {
         const course = await findCourseByCatalogId(req.params.catalogId);
@@ -401,6 +459,9 @@ const loadPublishedActivityForStudent = type => async (req, res, next) => {
 };
 
 router.get('/courses/mine', authorize('instructor', 'admin'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
     try {
         const assignedClassrooms = req.user.role === 'admin'
             ? []
@@ -408,13 +469,17 @@ router.get('/courses/mine', authorize('instructor', 'admin'), async (req, res) =
         const filter = req.user.role === 'admin'
             ? {}
             : { $or: [{ instructor: req.user._id }, { classrooms: { $in: assignedClassrooms } }] };
-        const courses = await Course.find(filter).sort({ createdAt: 1 });
+        const [courses, total] = await Promise.all([
+            Course.find(filter).sort({ createdAt: 1 }).skip(pagination.skip).limit(pagination.limit),
+            Course.countDocuments(filter)
+        ]);
         const learnerCounts = await getLearnerCounts(courses);
         return res.status(200).json({
             courses: courses.map(course => ({
                 ...serializeCourse(course, learnerCounts),
                 isManagedByMe: req.user.role === 'admin' || course.instructor.equals(req.user._id)
-            }))
+            })),
+            pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
         });
     } catch (error) {
         console.error('Failed to fetch instructor courses:', error);
@@ -522,13 +587,21 @@ router.put('/courses/catalog', authorize('instructor', 'admin'), async (req, res
     }
 
     try {
+        const catalogIds = [...new Set(inputs.map(input => `${req.user._id}:${input.id.trim()}`))];
+        const classroomIds = [...new Set(inputs.flatMap(input => (
+            Object.prototype.hasOwnProperty.call(input, 'classrooms') ? input.classrooms.map(String) : []
+        )))];
+        const classroomFilter = { _id: { $in: classroomIds } };
+        if (req.user.role !== 'admin') classroomFilter.teachers = req.user._id;
+        const assignedClassrooms = classroomIds.length ? await Classroom.find(classroomFilter) : [];
+        const classroomsById = new Map(assignedClassrooms.map(classroom => [asObjectId(classroom._id), classroom]));
+        const updatesByCatalogId = new Map();
+
         for (const input of inputs) {
             let placement = {};
             if (Object.prototype.hasOwnProperty.call(input, 'classrooms')) {
                 const classroomIds = [...new Set(input.classrooms.map(String))];
-                const classroomFilter = { _id: { $in: classroomIds } };
-                if (req.user.role !== 'admin') classroomFilter.teachers = req.user._id;
-                const classrooms = classroomIds.length ? await Classroom.find(classroomFilter) : [];
+                const classrooms = classroomIds.map(id => classroomsById.get(id)).filter(Boolean);
                 if (classrooms.length !== classroomIds.length) {
                     return res.status(403).json({ message: `You can only assign course '${input.title}' to your classrooms` });
                 }
@@ -595,14 +668,45 @@ router.put('/courses/catalog', authorize('instructor', 'admin'), async (req, res
             };
             if (mongoose.isValidObjectId(sourceId)) courseFilter.$or.push({ _id: sourceId });
             if (mongoose.isValidObjectId(input.serverId)) courseFilter.$or.push({ _id: input.serverId });
-            await Course.findOneAndUpdate(
-                courseFilter,
-                { $set: update },
-                { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
-            );
+            updatesByCatalogId.set(catalogId, { courseFilter, update, sourceId, serverId: input.serverId });
         }
 
-        const catalogIds = inputs.map(input => `${req.user._id}:${input.id.trim()}`);
+        const existingIds = [...new Set(inputs.flatMap(input => [
+            input.id.trim(),
+            input.serverId
+        ]).filter(id => mongoose.isValidObjectId(id)).map(String))];
+        const existingFilter = {
+            instructor: req.user._id,
+            $or: [
+                { catalogId: { $in: catalogIds } },
+                ...(existingIds.length ? [{ _id: { $in: existingIds } }] : [])
+            ]
+        };
+        const existingCourses = inputs.length ? await Course.find(existingFilter) : [];
+        const existingByCatalogId = new Map(existingCourses.map(course => [course.catalogId, course]));
+        const existingById = new Map(existingCourses.map(course => [asObjectId(course._id), course]));
+        const pendingUpdates = [];
+
+        for (const [catalogId, { courseFilter, update, sourceId, serverId }] of updatesByCatalogId) {
+            const existing = existingByCatalogId.get(catalogId)
+                || existingById.get(sourceId)
+                || existingById.get(String(serverId || ''));
+            if (existing && courseUpdateIsUnchanged(existing, update)) continue;
+            pendingUpdates.push({ courseFilter, update });
+        }
+
+        for (let index = 0; index < pendingUpdates.length; index += 8) {
+            const results = await Promise.allSettled(pendingUpdates.slice(index, index + 8).map(({ courseFilter, update }) => (
+                Course.findOneAndUpdate(
+                    courseFilter,
+                    { $set: update },
+                    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+                )
+            )));
+            const failedUpdate = results.find(result => result.status === 'rejected');
+            if (failedUpdate) throw failedUpdate.reason;
+        }
+
         const courses = await Course.find({ catalogId: { $in: catalogIds }, instructor: req.user._id });
         const learnerCounts = await getLearnerCounts(courses);
         return res.status(200).json({ courses: courses.map(course => serializeCourse(course, learnerCounts)) });
@@ -616,16 +720,29 @@ router.put('/courses/catalog', authorize('instructor', 'admin'), async (req, res
 });
 
 router.get('/courses/public', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
     try {
-        const courses = await Course.find({
+        const filter = {
             isPublished: true,
-            $or: [{ visibility: 'Public' }, { visibility: { $exists: false } }]
-        }).sort({ title: 1 });
+            $and: [
+                { $or: [{ visibility: 'Public' }, { visibility: { $exists: false } }] },
+                ...(req.user.role === 'student' ? learnerCoursePlacementFilter(req.user).$and : [])
+            ]
+        };
+        const [courses, total] = await Promise.all([
+            Course.find(filter).sort({ title: 1 }).skip(pagination.skip).limit(pagination.limit),
+            Course.countDocuments(filter)
+        ]);
         const visibleCourses = req.user.role === 'student'
             ? courses.filter(course => learnerHasCoursePlacement(req.user, course))
             : courses;
         const learnerCounts = await getLearnerCounts(visibleCourses);
-        return res.status(200).json({ courses: visibleCourses.map(course => serializeCourse(course, learnerCounts, true)) });
+        return res.status(200).json({
+            courses: visibleCourses.map(course => serializeCourse(course, learnerCounts, true)),
+            pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
+        });
     } catch (error) {
         console.error('Failed to fetch published courses:', error);
         return res.status(500).json({ message: 'Failed to fetch published courses' });
@@ -633,6 +750,9 @@ router.get('/courses/public', authorize('student', 'instructor', 'admin'), async
 });
 
 router.get('/enrollments', authorize('student'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
     try {
         const enrollments = await Enrollment.find({ student: req.user._id })
             .populate('course')
@@ -640,17 +760,110 @@ router.get('/enrollments', authorize('student'), async (req, res) => {
         const validEnrollments = enrollments.filter(enrollment => (
             enrollment.course && learnerHasCoursePlacement(req.user, enrollment.course)
         ));
-        const learnerCounts = await getLearnerCounts(validEnrollments.map(enrollment => enrollment.course));
+        const total = validEnrollments.length;
+        const pageEnrollments = validEnrollments.slice(pagination.skip, pagination.skip + pagination.limit);
+        const learnerCounts = await getLearnerCounts(pageEnrollments.map(enrollment => enrollment.course));
         return res.status(200).json({
-            enrollments: validEnrollments.map(enrollment => ({
+            enrollments: pageEnrollments.map(enrollment => ({
                 course: serializeCourse(enrollment.course, learnerCounts, true),
                 progress: enrollment.progress,
                 enrolledAt: enrollment.enrolledAt
-            }))
+            })),
+            pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
         });
     } catch (error) {
         console.error('Failed to fetch student enrollments:', error);
         return res.status(500).json({ message: 'Failed to fetch student enrollments' });
+    }
+});
+
+router.get('/student/course-activity-summary', authorize('student'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
+    try {
+        const enrollments = await Enrollment.find({ student: req.user._id })
+            .populate({ path: 'course', select: 'catalogId title grade school academicYear classrooms' })
+            .sort({ enrolledAt: -1 });
+        const validEnrollments = enrollments.filter(enrollment => (
+            enrollment.course && learnerHasCoursePlacement(req.user, enrollment.course)
+        ));
+        const courseIds = validEnrollments.map(enrollment => enrollment.course._id);
+        const activityFilter = {
+            course: { $in: courseIds },
+            status: 'Published'
+        };
+        const [activities, total] = await Promise.all([
+            CourseActivity.find(activityFilter)
+                .sort({ createdAt: -1 })
+                .skip(pagination.skip)
+                .limit(pagination.limit),
+            CourseActivity.countDocuments(activityFilter)
+        ]);
+        const activityIds = activities.map(activity => activity._id);
+        const pageCourseIds = [...new Map(activities.map(activity => {
+            const courseId = activity.course?._id || activity.course;
+            return [asObjectId(courseId), courseId];
+        })).values()];
+        if (!activities.length) {
+            return res.status(200).json({
+                activities: [],
+                pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
+            });
+        }
+
+        const [submissionCounts, quizAttemptStats, discussionCounts] = await Promise.all([
+            Submission.aggregate([
+                { $match: { course: { $in: pageCourseIds }, activity: { $in: activityIds }, student: req.user._id, isPreview: { $ne: true } } },
+                { $group: { _id: '$activity', count: { $sum: 1 } } }
+            ]),
+            QuizAttempt.aggregate([
+                { $match: { course: { $in: pageCourseIds }, activity: { $in: activityIds }, student: req.user._id, isPreview: { $ne: true } } },
+                { $sort: { submittedAt: -1 } },
+                { $group: {
+                    _id: '$activity',
+                    count: { $sum: 1 },
+                    latestScore: { $first: '$score' },
+                    latestAttemptNumber: { $first: '$attemptNumber' }
+                } }
+            ]),
+            DiscussionPost.aggregate([
+                { $match: {
+                    course: { $in: pageCourseIds },
+                    activity: { $in: activityIds },
+                    isPreview: { $ne: true },
+                    status: { $ne: 'hidden' }
+                } },
+                { $group: { _id: '$activity', count: { $sum: 1 } } }
+            ])
+        ]);
+        const courseById = new Map(validEnrollments.map(({ course }) => [asObjectId(course._id), course]));
+        const countsByActivity = records => new Map(records.map(record => [asObjectId(record._id), record]));
+        const submissionsByActivity = countsByActivity(submissionCounts);
+        const attemptsByActivity = countsByActivity(quizAttemptStats);
+        const discussionsByActivity = countsByActivity(discussionCounts);
+
+        return res.status(200).json({
+            activities: activities.map(activity => {
+                const activityId = asObjectId(activity._id);
+                const enrollmentCourse = courseById.get(asObjectId(activity.course?._id || activity.course));
+                const latestAttempt = attemptsByActivity.get(activityId);
+                return {
+                    catalogId: enrollmentCourse.catalogId || asObjectId(enrollmentCourse._id),
+                    courseTitle: enrollmentCourse.title,
+                    ...serializeCourseActivity(activity, false),
+                    submissionCount: submissionsByActivity.get(activityId)?.count || 0,
+                    quizAttemptCount: latestAttempt?.count || 0,
+                    latestQuizScore: latestAttempt?.latestScore ?? null,
+                    latestQuizAttemptNumber: latestAttempt?.latestAttemptNumber ?? null,
+                    discussionPostCount: discussionsByActivity.get(activityId)?.count || 0
+                };
+            }),
+            pagination: getPaginationMetadata(pagination.page, pagination.limit, total)
+        });
+    } catch (error) {
+        console.error('Failed to fetch student course activity summary:', error);
+        return res.status(500).json({ message: 'Failed to fetch student course activity summary' });
     }
 });
 
@@ -853,20 +1066,7 @@ router.get('/courses/:catalogId/activities', authorize('student', 'instructor', 
 
         const activities = await CourseActivity.find(activityFilter).sort({ createdAt: -1 });
         return res.status(200).json({
-            activities: activities.map(activity => ({
-                id: activity.clientId,
-                serverId: asObjectId(activity._id),
-                type: activity.type,
-                title: activity.title,
-                instructions: activity.instructions,
-                dueDate: activity.dueDate ? activity.dueDate.toISOString().slice(0, 10) : '',
-                status: activity.status,
-                publishedAt: activity.publishedAt,
-                learningOutcomeIds: activity.learningOutcomeIds || [],
-                evidenceTypes: activity.evidenceTypes || [],
-                quizQuestions: serializeQuizQuestions(activity.quizQuestions || [], req.user.role !== 'student'),
-                rubricCriteria: serializeRubricCriteria(activity.rubricCriteria)
-            }))
+            activities: activities.map(activity => serializeCourseActivity(activity, req.user.role !== 'student'))
         });
     } catch (error) {
         console.error('Failed to fetch course activities:', error);
@@ -1007,6 +1207,9 @@ router.put('/courses/:catalogId/activities', authorize('instructor', 'admin'), a
 });
 
 router.get('/courses/:catalogId/activity-responses', authorize('student', 'instructor', 'admin'), async (req, res) => {
+    const pagination = parsePagination(req.query);
+    if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
+
     try {
         const course = req.user.role === 'student'
             ? await findCourseByCatalogId(req.params.catalogId)
@@ -1045,27 +1248,41 @@ router.get('/courses/:catalogId/activity-responses', authorize('student', 'instr
             discussionFilter.author = { $in: [...assignedLearnerIds, req.user._id] };
         }
 
-        const [submissions, quizAttempts, discussionPosts] = await Promise.all([
+        const [submissions, submissionCount, quizAttempts, quizAttemptCount, discussionPosts, discussionPostCount] = await Promise.all([
             Submission.find(responseFilter)
                 .populate('activity', 'title type rubricCriteria')
                 .populate('student', 'name email')
-                .sort({ submittedAt: -1 }),
+                .sort({ submittedAt: -1 })
+                .skip(pagination.skip)
+                .limit(pagination.limit),
+            Submission.countDocuments(responseFilter),
             QuizAttempt.find(responseFilter)
                 .populate('activity', 'title type learningOutcomeIds')
                 .populate('student', 'name email')
-                .sort({ submittedAt: -1 }),
+                .sort({ submittedAt: -1 })
+                .skip(pagination.skip)
+                .limit(pagination.limit),
+            QuizAttempt.countDocuments(responseFilter),
             DiscussionPost.find({
                 ...discussionFilter
             })
                 .populate('activity', 'title type')
                 .populate('author', 'name email role')
                 .sort({ createdAt: 1 })
+                .skip(pagination.skip)
+                .limit(pagination.limit),
+            DiscussionPost.countDocuments(discussionFilter)
         ]);
 
         return res.status(200).json({
             submissions: submissions.map(serializeSubmission),
             quizAttempts: quizAttempts.map(serializeQuizAttempt),
-            discussionPosts: discussionPosts.map(serializeDiscussionPost)
+            discussionPosts: discussionPosts.map(serializeDiscussionPost),
+            pagination: {
+                submissions: getPaginationMetadata(pagination.page, pagination.limit, submissionCount),
+                quizAttempts: getPaginationMetadata(pagination.page, pagination.limit, quizAttemptCount),
+                discussionPosts: getPaginationMetadata(pagination.page, pagination.limit, discussionPostCount)
+            }
         });
     } catch (error) {
         console.error('Failed to fetch course activity responses:', error);
