@@ -127,41 +127,6 @@ test('practical tasks support configurable rubric criteria', async () => {
             maxScore: 4
         }]
     });
-
-    test('activities and submissions retain evidence formats and competency descriptors', async () => {
-        const activity = new CourseActivity({
-            course: objectId(),
-            instructor: objectId(),
-            clientId: 'oral-evidence-task',
-            type: 'Practical Task',
-            title: 'Explain your model',
-            instructions: 'Describe how your model works.',
-            evidenceTypes: ['oral', 'audio', 'observation'],
-            rubricCriteria: [{
-                id: 'criterion-explanation',
-                label: 'Explains the model',
-                performanceLevels: [
-                    { key: 'starting', label: 'Starting', description: 'Needs prompts to explain the model.' },
-                    { key: 'independent', label: 'Independent', description: 'Explains the model without prompts.' }
-                ]
-            }]
-        });
-        await activity.validate();
-
-        const submission = new Submission({
-            course: activity.course,
-            activity: objectId(),
-            student: objectId(),
-            clientSubmissionId: 'offline-work-1',
-            assignmentTitle: 'Explain your model',
-            evidenceType: 'audio',
-            rubricCriteria: activity.rubricCriteria,
-            rubricScores: [{ criterionId: 'criterion-explanation', levelKey: 'independent' }]
-        });
-        await submission.validate();
-        assert.equal(submission.evidenceType, 'audio');
-        assert.equal(submission.rubricScores[0].levelKey, 'independent');
-    });
     await activity.validate();
 
     const submission = new Submission({
@@ -173,6 +138,41 @@ test('practical tasks support configurable rubric criteria', async () => {
         rubricScores: [{ criterionId: 'criterion-evidence', score: 3 }]
     });
     await submission.validate();
+});
+
+test('activities and submissions retain evidence formats and competency descriptors', async () => {
+    const activity = new CourseActivity({
+        course: objectId(),
+        instructor: objectId(),
+        clientId: 'oral-evidence-task',
+        type: 'Practical Task',
+        title: 'Explain your model',
+        instructions: 'Describe how your model works.',
+        evidenceTypes: ['oral', 'audio', 'observation'],
+        rubricCriteria: [{
+            id: 'criterion-explanation',
+            label: 'Explains the model',
+            performanceLevels: [
+                { key: 'starting', label: 'Starting', description: 'Needs prompts to explain the model.' },
+                { key: 'independent', label: 'Independent', description: 'Explains the model without prompts.' }
+            ]
+        }]
+    });
+    await activity.validate();
+
+    const submission = new Submission({
+        course: activity.course,
+        activity: objectId(),
+        student: objectId(),
+        clientSubmissionId: 'offline-work-1',
+        assignmentTitle: 'Explain your model',
+        evidenceType: 'audio',
+        rubricCriteria: activity.rubricCriteria,
+        rubricScores: [{ criterionId: 'criterion-explanation', levelKey: 'independent' }]
+    });
+    await submission.validate();
+    assert.equal(submission.evidenceType, 'audio');
+    assert.equal(submission.rubricScores[0].levelKey, 'independent');
 });
 
 test('assignment submissions support text-only responses linked to an activity', async () => {
