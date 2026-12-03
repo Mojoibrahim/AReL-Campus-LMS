@@ -19,18 +19,38 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).then(response => {
-      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put('/index.html', response.clone()));
-      return response;
-    }).catch(async () => (await caches.match('/index.html')) || Response.error()));
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          const cachedResponse = response.clone();
+          event.waitUntil(caches.open(CACHE_NAME)
+            .then(cache => cache.put('/index.html', cachedResponse))
+            .catch(error => console.warn('Could not cache the app shell.', error)));
+        }
+        return response;
+      } catch {
+        return (await caches.match('/index.html')) || Response.error();
+      }
+    })());
     return;
   }
 
-  event.respondWith(caches.match(request).then(cached => {
-    if (cached) return cached;
-    return fetch(request).then(response => {
-      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
+  event.respondWith((async () => {
+    const cachedResponse = await caches.match(request);
+    if (cachedResponse) return cachedResponse;
+
+    try {
+      const response = await fetch(request);
+      if (response.ok) {
+        const responseToCache = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME)
+          .then(cache => cache.put(request, responseToCache))
+          .catch(error => console.warn('Could not cache this resource.', error)));
+      }
       return response;
-    });
-  }));
+    } catch {
+      return (await caches.match(request)) || Response.error();
+    }
+  })());
 });
