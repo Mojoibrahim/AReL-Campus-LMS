@@ -47,6 +47,8 @@ The backend image runs the production Node.js server, and the frontend image bui
 
 Classroom assignment updates use MongoDB transactions. The configured MongoDB deployment must support transactions (for example, MongoDB Atlas or a replica set).
 
+The backend starts accepting requests only after MongoDB connects and the legacy course-topic migration completes. `GET /health/live` reports process liveness, while `GET /health/ready` returns `503` until MongoDB is ready or while shutdown is in progress. `SIGINT` and `SIGTERM` initiate graceful HTTP and MongoDB shutdown; lingering HTTP connections are force-closed after ten seconds.
+
 ## Continuous integration
 
 GitHub Actions runs the backend test suite, frontend lint and production build, and Docker Compose configuration validation on pushes and pull requests.

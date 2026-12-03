@@ -7,6 +7,7 @@ const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const User = require('./models/User');
 const { OpenAI } = require('openai'); // Added for OpenRouter
 require('dotenv').config();
+const { isReady, shutdownServer } = require('./Utils/serverLifecycle');
 
 // Import your M-Pesa routes
 const mpesaRoutes = require('./routes/mpesaRoutes'); 
@@ -22,6 +23,9 @@ const frontendOrigin = new URL(frontendUrl).origin;
 const backendUrl = (process.env.BACKEND_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
 const googleClientId = process.env.GOOGLE_CLIENT_ID;
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+let httpServer;
+let shuttingDown = false;
+let shutdownPromise;
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret || Buffer.byteLength(jwtSecret, 'utf8') < 32) {
@@ -101,11 +105,15 @@ if (googleClientId && googleClientSecret) {
 
 // Dynamically import the ES Module for local embeddings
 let generateEmbedding;
-(async () => {
-    const { pipeline } = await import('@xenova/transformers');
-    generateEmbedding = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-    console.log('AI Embedding Model loaded.');
-})();
+import('@xenova/transformers')
+    .then(({ pipeline }) => pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2'))
+    .then(embedding => {
+        generateEmbedding = embedding;
+        console.log('AI Embedding Model loaded.');
+    })
+    .catch(error => {
+        console.error('AI Embedding Model could not be loaded:', error);
+    });
 
 // Initialize OpenRouter
 const openrouter = new OpenAI({
@@ -122,6 +130,15 @@ app.use('/api/mpesa', mpesaRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/learning', learningRoutes);
 app.use('/api/schools', schoolRoutes);
+
+app.get('/health/live', (req, res) => {
+    res.status(200).json({ status: 'ok' });
+});
+
+app.get('/health/ready', (req, res) => {
+    const ready = isReady(mongoose.connection, shuttingDown);
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready' });
+});
 
 app.get('/auth/google', (req, res, next) => {
     if (!googleClientId || !googleClientSecret) {
@@ -196,7 +213,7 @@ app.get('/', (req, res) => {
     res.send('M-Pesa and AI Backend is running');
 });
 
-// Database Connection
+// Database startup
 const migrateLegacyCourseTopics = async () => {
     const courses = mongoose.connection.db.collection('Courses');
     const cursor = courses.find({ units: { $type: 'array' } }, { projection: { units: 1 } });
@@ -252,13 +269,57 @@ const migrateLegacyCourseTopics = async () => {
     if (migratedCount) console.log(`Normalized course topics for ${migratedCount} existing courses`);
 };
 
-mongoose.connect(process.env.MONGO_URI)
-    .then(async () => {
-        console.log('MongoDB Connected to learning-management-system database');
-        await migrateLegacyCourseTopics();
-        app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-    })
-    .catch(error => {
-        console.error('Could not connect to MongoDB or migrate existing course topics:', error);
-        process.exitCode = 1;
+const startServer = async () => {
+    if (!process.env.MONGO_URI) {
+        throw new Error('MONGO_URI must be configured before starting the backend');
+    }
+
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log('MongoDB Connected to learning-management-system database');
+    await migrateLegacyCourseTopics();
+
+    httpServer = await new Promise((resolve, reject) => {
+        const server = app.listen(PORT);
+        const handleError = error => {
+            server.off('listening', handleListening);
+            reject(error);
+        };
+        const handleListening = () => {
+            server.off('error', handleError);
+            resolve(server);
+        };
+        server.once('error', handleError);
+        server.once('listening', handleListening);
     });
+    console.log(`Server running on port ${PORT}`);
+};
+
+const shutdown = signal => {
+    if (shutdownPromise) return shutdownPromise;
+    shuttingDown = true;
+    console.log(`Received ${signal}; shutting down HTTP and MongoDB connections`);
+    shutdownPromise = shutdownServer(httpServer, () => mongoose.disconnect())
+        .then(() => console.log('Backend shutdown complete'))
+        .catch(error => {
+            console.error('Backend shutdown failed:', error);
+            process.exitCode = 1;
+        });
+    return shutdownPromise;
+};
+
+if (require.main === module) {
+    startServer()
+        .then(() => {
+            process.once('SIGINT', () => shutdown('SIGINT'));
+            process.once('SIGTERM', () => shutdown('SIGTERM'));
+        })
+        .catch(async error => {
+            console.error('Backend startup failed:', error);
+            try {
+                await mongoose.disconnect();
+            } catch (disconnectError) {
+                console.error('Failed to disconnect MongoDB after startup failure:', disconnectError);
+            }
+            process.exitCode = 1;
+        });
+}
