@@ -69,8 +69,8 @@ export default function Login() {
       }}>
         
         <div style={{
-          width: '48px', height: '48px', backgroundColor: '#EFF6FF', borderRadius: '12px',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: '#2563EB'
+          width: '48px', height: '48px', backgroundColor: 'var(--brand-primary-soft)', borderRadius: '12px',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: 'var(--brand-primary)'
         }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>
@@ -103,7 +103,7 @@ export default function Login() {
               </button>
             </div>
           </div>
-          <button type="submit" disabled={isLoading} style={{ width: '100%', height: '48px', backgroundColor: isLoading ? '#93C5FD' : '#2563EB', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: isLoading ? 'not-allowed' : 'pointer', marginTop: '8px' }}>
+          <button type="submit" disabled={isLoading} style={{ width: '100%', height: '48px', backgroundColor: isLoading ? 'var(--brand-primary-hover)' : 'var(--brand-primary)', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: isLoading ? 'not-allowed' : 'pointer', marginTop: '8px' }}>
             {isLoading ? 'Logging in...' : 'Login'}
           </button>
         </form>
@@ -153,7 +153,7 @@ export default function Login() {
         
         <p style={{ marginTop: '24px', marginBottom: '0', fontSize: '14px', color: '#6B7280' }}>
           Don't have an account?{' '}
-          <Link to="/register" style={{ color: '#2563EB', fontWeight: '600', textDecoration: 'none' }}>
+          <Link to="/register" style={{ color: 'var(--brand-primary)', fontWeight: '600', textDecoration: 'none' }}>
             Sign up
           </Link>
         </p>

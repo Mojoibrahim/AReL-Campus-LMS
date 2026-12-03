@@ -765,7 +765,7 @@ function InstructorDashboard() {
       bio: typeof settings.bio === 'string' ? settings.bio : '',
       brandColor: typeof settings.brandColor === 'string' && /^#[\da-f]{6}$/i.test(settings.brandColor)
         ? settings.brandColor
-        : '#7661e8',
+        : '#087f7a',
       notificationPreferences: {
         grading: typeof preferences.grading === 'boolean' ? preferences.grading : true,
         discussions: typeof preferences.discussions === 'boolean' ? preferences.discussions : true,
@@ -774,7 +774,7 @@ function InstructorDashboard() {
     };
   });
   const [instructorBio, setInstructorBio] = useState(profileSettings.bio || '');
-  const [brandColor, setBrandColor] = useState(profileSettings.brandColor || '#7661e8');
+  const [brandColor, setBrandColor] = useState(profileSettings.brandColor || '#087f7a');
   const [notificationPreferences, setNotificationPreferences] = useState(profileSettings.notificationPreferences || { grading: true, discussions: true, sessions: false });
   const [settingsMessage, setSettingsMessage] = useState('');
   const [financeMessage, setFinanceMessage] = useState('');
@@ -2061,7 +2061,7 @@ function InstructorDashboard() {
   };
 
   return (
-    <div className="instructor-dashboard" id="overview" onClick={handleSectionNavigation} style={{ '--instructor-purple': brandColor }}>
+    <div className="instructor-dashboard" id="overview" onClick={handleSectionNavigation} style={{ '--instructor-primary': brandColor }}>
       <aside className="instructor-sidebar">
         <a className="instructor-brand" href="#overview" onClick={() => setActiveNav('Overview')} aria-label="AReL Campus home">
           <img className="instructor-brand-mark" src="/apple-touch-icon.png" alt="" />

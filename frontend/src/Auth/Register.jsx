@@ -75,8 +75,8 @@ export default function Register() {
       }}>
         
         <div style={{
-          width: '48px', height: '48px', backgroundColor: '#EFF6FF', borderRadius: '12px',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: '#2563EB'
+          width: '48px', height: '48px', backgroundColor: 'var(--brand-primary-soft)', borderRadius: '12px',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: 'var(--brand-primary)'
         }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>
@@ -148,7 +148,7 @@ export default function Register() {
             </div>
           </div>
           
-          <button type="submit" disabled={isLoading} style={{ width: '100%', height: '48px', backgroundColor: isLoading ? '#93C5FD' : '#2563EB', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: isLoading ? 'not-allowed' : 'pointer', marginTop: '8px' }}>
+          <button type="submit" disabled={isLoading} style={{ width: '100%', height: '48px', backgroundColor: isLoading ? 'var(--brand-primary-hover)' : 'var(--brand-primary)', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: isLoading ? 'not-allowed' : 'pointer', marginTop: '8px' }}>
             {isLoading ? 'Registering...' : 'Register'}
           </button>
         </form>
@@ -198,7 +198,7 @@ export default function Register() {
 
         <p style={{ marginTop: '24px', marginBottom: '0', fontSize: '14px', color: '#6B7280' }}>
           Already registered?{' '}
-          <Link to="/login" style={{ color: '#2563EB', fontWeight: '600', textDecoration: 'none' }}>
+          <Link to="/login" style={{ color: 'var(--brand-primary)', fontWeight: '600', textDecoration: 'none' }}>
             Sign in
           </Link>
         </p>

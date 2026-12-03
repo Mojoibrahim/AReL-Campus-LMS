@@ -68,8 +68,8 @@ export default function OtpVerification() {
       }}>
         
         <div style={{
-          width: '48px', height: '48px', backgroundColor: '#EFF6FF', borderRadius: '12px',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: '#2563EB'
+          width: '48px', height: '48px', backgroundColor: 'var(--brand-primary-soft)', borderRadius: '12px',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', color: 'var(--brand-primary)'
         }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -91,14 +91,14 @@ export default function OtpVerification() {
             required 
             style={{ width: '100%', height: '46px', textAlign: 'center', letterSpacing: '4px', borderRadius: '10px', border: '1px solid #D1D5DB', fontSize: '18px', outline: 'none', boxSizing: 'border-box' }}
           />
-          <button type="submit" style={{ width: '100%', height: '48px', backgroundColor: '#2563EB', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: 'pointer' }}>
+          <button type="submit" style={{ width: '100%', height: '48px', backgroundColor: 'var(--brand-primary)', color: '#FFFFFF', fontSize: '16px', fontWeight: '600', border: 'none', borderRadius: '10px', cursor: 'pointer' }}>
             Verify Code
           </button>
         </form>
 
         <p style={{ marginTop: '24px', marginBottom: '0', fontSize: '14px', color: '#6B7280' }}>
           Didn't receive it or want to use a different account?{' '}
-          <Link to="/login" style={{ color: '#2563EB', fontWeight: '600', textDecoration: 'none' }}>
+          <Link to="/login" style={{ color: 'var(--brand-primary)', fontWeight: '600', textDecoration: 'none' }}>
             Back to Login
           </Link>
         </p>

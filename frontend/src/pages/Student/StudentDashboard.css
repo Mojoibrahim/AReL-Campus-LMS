@@ -9,7 +9,7 @@
   --dashboard-ink: #17213a;
   --dashboard-muted: #8790a4;
   --dashboard-border: #edf0f5;
-  --dashboard-primary: #078e88;
+  --dashboard-primary: var(--brand-primary);
   --dashboard-bg: #f7f8fc;
   display: flex;
   min-height: 100vh;
@@ -69,7 +69,7 @@
 }
 
 .brand-accent {
-  color: #a998ff;
+  color: var(--brand-orange);
 }
 
 .sidebar-label {
@@ -112,7 +112,7 @@
 .dashboard-nav-link.is-active {
   color: #fff;
   background: #214247;
-  box-shadow: inset 3px 0 #18b6ae;
+  box-shadow: inset 3px 0 var(--dashboard-primary);
   font-weight: 650;
 }
 
@@ -535,7 +535,7 @@
 }
 
 .stat-purple {
-  color: #078e88;
+  color: var(--dashboard-primary);
   background: #e4f7f5;
 }
 
@@ -1105,7 +1105,7 @@
 }
 
 .section-card .course-title-link:hover {
-  color: #705bd0;
+  color: var(--dashboard-primary);
 }
 
 .section-card > p {
@@ -1770,7 +1770,7 @@
 
 .student-outline-outcomes strong,
 .student-outline-inquiry strong {
-  color: #6654c5;
+  color: var(--dashboard-primary);
 }
 
 .student-outline-outcomes li small {
@@ -1891,7 +1891,7 @@
 }
 
 .student-dashboard :focus-visible {
-  outline: 2px solid #8e7af0;
+  outline: 2px solid var(--dashboard-primary);
   outline-offset: 3px;
 }
 
@@ -2239,7 +2239,7 @@
   border: 0;
   border-radius: 8px;
   color: white;
-  background: #7058db;
+  background: var(--dashboard-primary);
   font: inherit;
   font-size: 11px;
   font-weight: 650;
