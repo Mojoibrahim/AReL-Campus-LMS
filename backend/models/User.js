@@ -17,7 +17,7 @@ const userSchema = new mongoose.Schema({
         type: String,
         // Allows local login to enforce passwords while letting OAuth bypass it
         required: function() {
-            return !this.googleId && !this.facebookId && !this.tiktokId;
+            return !this.googleId && !this.facebookId;
         },
         minlength: [8, 'Password must be at least 8 characters long']
     },
@@ -27,11 +27,6 @@ const userSchema = new mongoose.Schema({
         sparse: true
     },
     facebookId: {
-        type: String,
-        unique: true,
-        sparse: true
-    },
-    tiktokId: {
         type: String,
         unique: true,
         sparse: true
