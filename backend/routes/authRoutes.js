@@ -39,7 +39,12 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 secondName: 100,
                 lastName: 100,
                 preferredName: 100,
-                phoneNumber: 30
+                phoneNumber: 30,
+                countryOfBirth: 100,
+                zone: 100,
+                block: 100,
+                neighborhood: 100,
+                household: 100
             };
             const studentDetails = {};
             for (const [field, maxLength] of Object.entries(textFields)) {
@@ -47,7 +52,38 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 if (value.length > maxLength) {
                     return res.status(400).json({ message: `${field} must be ${maxLength} characters or fewer` });
                 }
+                if (['zone', 'block', 'neighborhood', 'household'].includes(field) && value && !/^\d+$/.test(value)) {
+                    return res.status(400).json({ message: `${field} must contain numbers only` });
+                }
                 studentDetails[field] = value;
+            }
+
+            const genderOptions = ['Male', 'Female', 'Other', 'Prefer not to say'];
+            const gender = typeof req.body.gender === 'string' ? req.body.gender.trim() : '';
+            if (gender && !genderOptions.includes(gender)) {
+                return res.status(400).json({ message: 'Select a valid gender' });
+            }
+
+            const campOptions = ['Kakuma 1', 'Kakuma 2', 'Kakuma 3', 'Kakuma 4', 'Kalobeyei Village 1', 'Kalobeyei Village 2', 'Kalobeyei Village 3'];
+            const camp = typeof req.body.camp === 'string' ? req.body.camp.trim() : '';
+            if (camp && !campOptions.includes(camp)) {
+                return res.status(400).json({ message: 'Select a valid camp' });
+            }
+
+            const dateOfBirth = typeof req.body.dateOfBirth === 'string' ? req.body.dateOfBirth.trim() : '';
+            if (dateOfBirth && (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) || Number.isNaN(Date.parse(`${dateOfBirth}T00:00:00.000Z`)) || new Date(`${dateOfBirth}T00:00:00.000Z`).toISOString().slice(0, 10) !== dateOfBirth)) {
+                return res.status(400).json({ message: 'Enter a valid date of birth' });
+            }
+            studentDetails.dateOfBirth = dateOfBirth || null;
+            studentDetails.gender = gender || null;
+            studentDetails.camp = camp || null;
+            if (!camp.startsWith('Kakuma')) {
+                studentDetails.zone = '';
+                studentDetails.block = '';
+            }
+            if (!camp.startsWith('Kalobeyei')) {
+                studentDetails.neighborhood = '';
+                studentDetails.household = '';
             }
 
             const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -101,6 +137,14 @@ router.put('/profile', protect, parseProfilePicture, async(req, res) => {
                 lastName: req.user.lastName,
                 preferredName: req.user.preferredName,
                 phoneNumber: req.user.phoneNumber,
+                dateOfBirth: req.user.dateOfBirth,
+                gender: req.user.gender,
+                countryOfBirth: req.user.countryOfBirth,
+                camp: req.user.camp,
+                zone: req.user.zone,
+                block: req.user.block,
+                neighborhood: req.user.neighborhood,
+                household: req.user.household,
                 grade: req.user.grade ?? null,
                 className: req.user.className || '',
                 academicYear: req.user.academicYear || ''

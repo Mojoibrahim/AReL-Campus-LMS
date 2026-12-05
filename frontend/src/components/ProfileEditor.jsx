@@ -6,6 +6,15 @@ import './ProfileEditor.css';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 const MAX_PROFILE_PICTURE_SIZE = 3 * 1024 * 1024;
 const PROFILE_PICTURE_DIMENSION = 500;
+const campOptions = [
+  'Kakuma 1',
+  'Kakuma 2',
+  'Kakuma 3',
+  'Kakuma 4',
+  'Kalobeyei Village 1',
+  'Kalobeyei Village 2',
+  'Kalobeyei Village 3',
+];
 
 function loadImage(source) {
   return new Promise((resolve, reject) => {
@@ -68,6 +77,15 @@ const studentProfileSections = [
       { name: 'secondName', label: 'Second name' },
       { name: 'lastName', label: 'Last name', autoComplete: 'family-name' },
       { name: 'preferredName', label: 'Preferred name', autoComplete: 'nickname' },
+      { name: 'dateOfBirth', label: 'Date of birth', type: 'date' },
+      { name: 'gender', label: 'Gender', type: 'select', options: ['Male', 'Female', 'Other', 'Prefer not to say'] },
+      { name: 'countryOfBirth', label: 'Country of birth', autoComplete: 'country-name' },
+    ],
+  },
+  {
+    title: 'Address information',
+    fields: [
+      { name: 'camp', label: 'Camp', type: 'select', options: campOptions },
     ],
   },
   {
@@ -86,6 +104,14 @@ function getStudentDetails(user) {
     secondName: user.secondName ?? (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : ''),
     lastName: user.lastName ?? (nameParts.length > 1 ? nameParts[nameParts.length - 1] : ''),
     preferredName: user.preferredName || '',
+    dateOfBirth: user.dateOfBirth ? new Date(user.dateOfBirth).toISOString().slice(0, 10) : '',
+    gender: user.gender || '',
+    countryOfBirth: user.countryOfBirth || '',
+    camp: user.camp || '',
+    zone: user.zone || '',
+    block: user.block || '',
+    neighborhood: user.neighborhood || '',
+    household: user.household || '',
     email: user.email || '',
     phoneNumber: user.phoneNumber || '',
   };
@@ -241,16 +267,59 @@ function ProfileEditor({ user, onUpdated, className, avatarClassName, copyClassN
                   {section.fields.map((field) => (
                     <label className="profile-editor-field" key={field.name}>
                       {field.label}
-                      <input
-                        autoComplete={field.autoComplete}
-                        maxLength={field.type === 'email' ? 254 : undefined}
-                        onChange={(event) => setStudentDetails((current) => ({ ...current, [field.name]: event.target.value }))}
-                        required={field.required}
-                        type={field.type || 'text'}
-                        value={studentDetails[field.name]}
-                      />
+                      {field.type === 'select' ? (
+                        <select
+                          onChange={(event) => setStudentDetails((current) => {
+                            const nextDetails = { ...current, [field.name]: event.target.value };
+                            if (field.name === 'camp') {
+                              nextDetails.zone = '';
+                              nextDetails.block = '';
+                              nextDetails.neighborhood = '';
+                              nextDetails.household = '';
+                            }
+                            return nextDetails;
+                          })}
+                          value={studentDetails[field.name]}
+                        >
+                          <option value="">Select {field.label.toLowerCase()}</option>
+                          {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                        </select>
+                      ) : (
+                        <input
+                          autoComplete={field.autoComplete}
+                          maxLength={field.type === 'email' ? 254 : undefined}
+                          onChange={(event) => setStudentDetails((current) => ({ ...current, [field.name]: event.target.value }))}
+                          required={field.required}
+                          type={field.type || 'text'}
+                          value={studentDetails[field.name]}
+                        />
+                      )}
                     </label>
                   ))}
+                  {section.title === 'Address information' && studentDetails.camp.startsWith('Kakuma') && (
+                    <>
+                      <label className="profile-editor-field">
+                        Zone
+                        <input inputMode="numeric" maxLength="100" onChange={(event) => setStudentDetails((current) => ({ ...current, zone: event.target.value.replace(/\D/g, '') }))} pattern="[0-9]*" type="text" value={studentDetails.zone} />
+                      </label>
+                      <label className="profile-editor-field">
+                        Block
+                        <input inputMode="numeric" maxLength="100" onChange={(event) => setStudentDetails((current) => ({ ...current, block: event.target.value.replace(/\D/g, '') }))} pattern="[0-9]*" type="text" value={studentDetails.block} />
+                      </label>
+                    </>
+                  )}
+                  {section.title === 'Address information' && studentDetails.camp.startsWith('Kalobeyei') && (
+                    <>
+                      <label className="profile-editor-field">
+                        Neighborhood
+                        <input inputMode="numeric" maxLength="100" onChange={(event) => setStudentDetails((current) => ({ ...current, neighborhood: event.target.value.replace(/\D/g, '') }))} pattern="[0-9]*" type="text" value={studentDetails.neighborhood} />
+                      </label>
+                      <label className="profile-editor-field">
+                        Household
+                        <input inputMode="numeric" maxLength="100" onChange={(event) => setStudentDetails((current) => ({ ...current, household: event.target.value.replace(/\D/g, '') }))} pattern="[0-9]*" type="text" value={studentDetails.household} />
+                      </label>
+                    </>
+                  )}
                 </div>
               </section>
             ))

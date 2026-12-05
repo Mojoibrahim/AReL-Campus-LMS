@@ -43,6 +43,20 @@ const userSchema = new mongoose.Schema({
     lastName: { type: String, trim: true, maxlength: 100 },
     preferredName: { type: String, trim: true, maxlength: 100 },
     phoneNumber: { type: String, trim: true, maxlength: 30 },
+    dateOfBirth: { type: Date },
+    gender: {
+        type: String,
+        enum: ['Male', 'Female', 'Other', 'Prefer not to say']
+    },
+    countryOfBirth: { type: String, trim: true, maxlength: 100 },
+    camp: {
+        type: String,
+        enum: ['Kakuma 1', 'Kakuma 2', 'Kakuma 3', 'Kakuma 4', 'Kalobeyei Village 1', 'Kalobeyei Village 2', 'Kalobeyei Village 3']
+    },
+    zone: { type: String, trim: true, maxlength: 100, match: [/^\d*$/, 'Zone must contain numbers only'] },
+    block: { type: String, trim: true, maxlength: 100, match: [/^\d*$/, 'Block must contain numbers only'] },
+    neighborhood: { type: String, trim: true, maxlength: 100, match: [/^\d*$/, 'Neighborhood must contain numbers only'] },
+    household: { type: String, trim: true, maxlength: 100, match: [/^\d*$/, 'Household must contain numbers only'] },
     profilePicture: {
         type: String,
         default: ''
