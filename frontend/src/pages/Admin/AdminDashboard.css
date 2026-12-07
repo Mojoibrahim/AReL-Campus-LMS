@@ -1017,6 +1017,23 @@
   opacity: .55;
 }
 
+.course-management-danger {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid #dc2626;
+  border-radius: 8px;
+  color: #b91c1c;
+  background: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.course-management-danger:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
 .course-management-grid,
 .course-cohort-list {
   display: grid;
@@ -1157,6 +1174,32 @@
 
 .course-instructor-control {
   min-width: min(280px, 100%);
+}
+
+.course-instructor-options {
+  display: grid;
+  gap: 6px;
+  max-height: 120px;
+  margin: 8px 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid #dfe4ed;
+  border-radius: 8px;
+}
+
+.course-instructor-options legend {
+  padding: 0 4px;
+  color: #56617a;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.course-instructor-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #384663;
+  font-size: 11px;
 }
 
 .course-cohort-summary {
@@ -2176,6 +2219,12 @@
   border-color: var(--admin-primary);
   color: #fff;
   background: var(--admin-primary);
+}
+
+.section-quick-actions button:last-child {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fff;
 }
 
 .section-quick-actions button:hover,

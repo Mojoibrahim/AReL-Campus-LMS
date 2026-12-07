@@ -10,6 +10,7 @@ function CourseManagementPanel() {
   const [users, setUsers] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [selectedClassroomId, setSelectedClassroomId] = useState('');
+  const [instructorDraft, setInstructorDraft] = useState([]);
   const [courseDraft, setCourseDraft] = useState({ title: '', category: '', description: '' });
   const [cohortDraft, setCohortDraft] = useState({
     academicYear: '',
@@ -53,6 +54,9 @@ function CourseManagementPanel() {
 
   const selectedCourse = courses.find((course) => course.catalogId === selectedCourseId);
   const selectedClassroom = classrooms.find((classroom) => classroom.id === selectedClassroomId);
+  useEffect(() => {
+    setInstructorDraft(selectedClassroom?.teacherIds || []);
+  }, [selectedClassroom]);
   const instructors = useMemo(
     () => users.filter((user) => user.role === 'instructor').sort((left, right) => (
       (left.name || '').localeCompare(right.name || '')
@@ -137,8 +141,6 @@ function CourseManagementPanel() {
   const courseProgress = cohortData.students.length
     ? Math.round(cohortData.students.reduce((total, student) => total + student.progress, 0) / cohortData.students.length)
     : null;
-  const selectedInstructorIds = selectedClassroom?.teacherIds || [];
-
   const createCourse = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -191,6 +193,15 @@ function CourseManagementPanel() {
           endDate: cohortDraft.endDate || null,
         },
       );
+      if (data.reused && cohortDraft.instructorId) {
+        await learningApi.put(
+          `/api/schools/classrooms/${encodeURIComponent(data.classroom.id)}/assignments`,
+          {
+            teachers: [...new Set([...(data.classroom.teacherIds || []), cohortDraft.instructorId])],
+            learners: data.classroom.learnerIds || [],
+          },
+        );
+      }
       await learningApi.put(`${courseBasePath}/classrooms`, {
         classrooms: [...new Set([...(selectedCourse.classrooms || []), data.classroom.id])],
       });
@@ -207,9 +218,8 @@ function CourseManagementPanel() {
     }
   };
 
-  const replaceInstructor = async (event) => {
-    const instructorId = event.target.value;
-    if (!instructorId || !selectedClassroom) return;
+  const saveInstructors = async () => {
+    if (!selectedClassroom) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -217,18 +227,36 @@ function CourseManagementPanel() {
       await learningApi.put(
         `/api/schools/classrooms/${encodeURIComponent(selectedClassroom.id)}/assignments`,
         {
-          teachers: [instructorId],
+          teachers: instructorDraft,
           learners: selectedClassroom.learnerIds || [],
         },
       );
       await loadData();
-      setNotice('Cohort instructor updated.');
+      setNotice('Cohort instructors updated.');
     } catch (saveError) {
       console.error('Could not update cohort instructor.', saveError);
       setError(getLearningApiError(saveError, 'Cohort instructor could not be updated.'));
     } finally {
       setSaving(false);
-      event.target.value = '';
+    }
+  };
+
+  const deleteCohort = async () => {
+    if (!selectedClassroom) return;
+    if (!window.confirm(`Delete Cohort ${selectedClassroom.grade}? This also removes its course and student placements.`)) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await learningApi.delete(`/api/schools/classrooms/${encodeURIComponent(selectedClassroom.id)}`);
+      await loadData();
+      setSelectedClassroomId('');
+      setNotice(`Cohort ${selectedClassroom.grade} deleted.`);
+    } catch (deleteError) {
+      console.error('Could not delete cohort.', deleteError);
+      setError(getLearningApiError(deleteError, 'Cohort could not be deleted.'));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -359,22 +387,31 @@ function CourseManagementPanel() {
                   <h3>Cohort {selectedClassroom.grade}</h3>
                   <p>{selectedClassroom.schoolName} · {selectedClassroom.academicYear}</p>
                 </div>
-                <label className="course-instructor-control">
-                  <span>
-                    Assigned instructor{selectedInstructorIds.length === 1 ? '' : 's'}: {selectedInstructorIds
-                      .map((id) => instructors.find((instructor) => instructor._id === id)?.name)
-                      .filter(Boolean)
-                      .join(', ') || 'None'}
-                  </span>
-                  <select disabled={saving || !instructors.length} value="" onChange={replaceInstructor}>
-                    <option value="">Assign or replace instructor…</option>
+                <div className="course-instructor-control">
+                  <fieldset className="course-instructor-options" disabled={saving}>
+                    <legend>Assigned instructors</legend>
                     {instructors.map((instructor) => (
-                      <option key={instructor._id} value={instructor._id}>
-                        {selectedInstructorIds.includes(instructor._id) ? '✓ ' : ''}{instructor.name}
-                      </option>
+                      <label key={instructor._id}>
+                        <input
+                          type="checkbox"
+                          checked={instructorDraft.includes(instructor._id)}
+                          onChange={(event) => setInstructorDraft((current) => (
+                            event.target.checked
+                              ? [...new Set([...current, instructor._id])]
+                              : current.filter((id) => id !== instructor._id)
+                          ))}
+                        />
+                        {instructor.name}
+                      </label>
                     ))}
-                  </select>
-                </label>
+                  </fieldset>
+                  <button type="button" onClick={saveInstructors} disabled={saving}>
+                    Save instructors
+                  </button>
+                </div>
+                <button type="button" className="course-management-danger" onClick={deleteCohort} disabled={saving}>
+                  Delete cohort
+                </button>
               </div>
               <div className="course-cohort-summary">
                 <article><span>Course progression</span><strong>{cohortLoading ? 'Loading…' : courseProgress === null ? '—' : `${courseProgress}%`}</strong></article>

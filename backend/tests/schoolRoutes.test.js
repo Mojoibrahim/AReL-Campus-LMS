@@ -17,6 +17,7 @@ let transactionAborted = false;
 let transactionCommitted = false;
 let sessionEnded = false;
 let failOnSecondLearnerUpdate = true;
+let reusableClassroom = null;
 
 const transactionSession = {
     async withTransaction(callback) {
@@ -77,13 +78,24 @@ const query = value => ({
 });
 
 const fakeModels = {
-    '../models/School': {},
+    '../models/School': {
+        findOne: async () => ({ _id: schoolId, academicYears: [] })
+    },
     '../models/Classroom': {
         countDocuments: async () => 1,
         findById: () => query(classroom),
+        findOne: async () => reusableClassroom,
         find: filter => query(Object.keys(filter).length ? [{ _id: previousClassroomId }] : [classroom]),
+        deleteOne: async (_filter, options) => {
+            writes.push({ name: 'delete-classroom', session: options.session });
+        },
         updateMany: async (_filter, _update, options) => {
             writes.push({ name: 'detach-previous-class', session: options.session });
+        }
+    },
+    '../models/Course': {
+        updateMany: async (_filter, _update, options) => {
+            writes.push({ name: 'detach-course-classroom', session: options.session });
         }
     },
     '../models/User': {
@@ -163,6 +175,31 @@ test('cohort creation rejects invalid or reversed date ranges', async t => {
     assert.equal((await create({ startDate: '2026-08-01', endDate: '2026-07-31' })).status, 400);
 });
 
+test('cohort creation reuses an existing cohort for another course', async t => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/schools', schoolRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    reusableClassroom = classroom;
+    classroom.school = { _id: schoolId, name: 'AReL Campus', competencyLevels: [] };
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/schools/schools/${schoolId}/classrooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ academicYear: '2026', grade: 4 })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reused, true);
+    assert.equal(body.classroom.id, String(classroomId));
+    reusableClassroom = null;
+});
+
 test('classroom assignment writes share a transaction and abort together on failure', async t => {
     const app = express();
     app.use(express.json());
@@ -222,4 +259,37 @@ test('classroom assignment writes share a transaction and abort together on fail
     const { classroom: updatedClassroom } = await response.json();
     assert.deepEqual(updatedClassroom.teacherIds, [String(teacherId)]);
     assert.deepEqual(updatedClassroom.learnerIds, [String(learnerId)]);
+});
+
+test('admin can delete a cohort and remove its placements', async t => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/school', schoolRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    writes.length = 0;
+    learnerUpdates = 0;
+    transactionAborted = false;
+    transactionCommitted = false;
+    sessionEnded = false;
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/school/classrooms/${classroomId}`, {
+        method: 'DELETE'
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { deleted: true, id: String(classroomId) });
+    assert.equal(transactionCommitted, true);
+    assert.equal(transactionAborted, false);
+    assert.equal(sessionEnded, true);
+    assert.deepEqual(writes.map(write => write.name), [
+        'update-learners-1',
+        'detach-course-classroom',
+        'delete-classroom'
+    ]);
+    assert.ok(writes.every(write => write.session === transactionSession));
 });

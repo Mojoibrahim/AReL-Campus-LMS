@@ -152,6 +152,27 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
     }
   };
 
+  const deleteCohort = async () => {
+    if (!selectedClassroomId) return;
+    const cohortName = selectedClassroom?.grade ? `Cohort ${selectedClassroom.grade}` : 'this cohort';
+    if (!window.confirm(`Delete ${cohortName}? This also removes its course and student placements.`)) return;
+    setIsSaving(true);
+    setMessage('');
+    setErrorMessageText('');
+    try {
+      await learningApi.delete(`/api/schools/classrooms/${encodeURIComponent(selectedClassroomId)}`);
+      await refresh();
+      setSelectedClassroomId('');
+      setSelectedGrade(null);
+      setMessage(`${cohortName} deleted.`);
+    } catch (error) {
+      console.error('Could not delete cohort.', error);
+      setErrorMessageText(errorMessage(error, 'Cohort could not be deleted.'));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const selectedClassroom = classrooms.find((classroom) => classroom.id === selectedClassroomId);
   const selectedClassroomSchool = schools.find((item) => item.id === selectedClassroom?.schoolId);
   const selectedGradeClassrooms = selectedGrade === null
@@ -438,6 +459,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                   <button type="button" onClick={() => setActiveTab('Settings & Audit Log')}>+ Enroll Student</button>
                   <button type="button" onClick={() => downloadRoster(selectedClassroom, selectedClassroomLearners)}>Export Roster (CSV)</button>
                   <button type="button" onClick={() => setActiveTab('Settings & Audit Log')}>Edit Section Settings</button>
+                  <button type="button" onClick={deleteCohort} disabled={isSaving}>Delete Cohort</button>
                   {assignedTeachers.length > 0 && (
                     <a href={`mailto:${assignedTeachers.map((teacher) => teacher.email).filter(Boolean).join(',')}`}>
                       Message Instructor

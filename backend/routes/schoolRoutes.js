@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const School = require('../models/School');
 const Classroom = require('../models/Classroom');
 const User = require('../models/User');
+const Course = require('../models/Course');
 const { parsePagination, getPaginationMetadata } = require('../Utils/pagination');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 
@@ -196,6 +197,19 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         if (school.academicYears.length && !school.academicYears.includes(academicYear.trim())) {
             return res.status(400).json({ message: 'Academic year is not configured for this school' });
         }
+        const existingClassroom = await Classroom.findOne({
+            school: school._id,
+            academicYear: academicYear.trim(),
+            grade
+        });
+        if (existingClassroom) {
+            await existingClassroom.populate('school', 'name competencyLevels');
+            return res.status(200).json({
+                classroom: serializeClassroom(existingClassroom, true),
+                reused: true
+            });
+        }
+
         const [teacherUsers, learnerUsers] = await Promise.all([
             User.find({ _id: { $in: teachers }, role: 'instructor' }).select('_id'),
             User.find({ _id: { $in: learners }, role: 'student' }).select('_id')
@@ -221,7 +235,28 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         await classroom.populate('school', 'name competencyLevels');
         return res.status(201).json({ classroom: serializeClassroom(classroom, true) });
     } catch (error) {
-        if (error.code === 11000) return res.status(409).json({ message: 'This cohort already exists for the academic year' });
+        if (error.code === 11000) {
+            try {
+                const school = await School.findOne({ name: 'AReL Campus' })
+                    || await School.findById(req.params.schoolId);
+                const existingClassroom = school && await Classroom.findOne({
+                    school: school._id,
+                    academicYear: academicYear.trim(),
+                    grade
+                });
+                if (existingClassroom) {
+                    await existingClassroom.populate('school', 'name competencyLevels');
+                    return res.status(200).json({
+                        classroom: serializeClassroom(existingClassroom, true),
+                        reused: true
+                    });
+                }
+            } catch (lookupError) {
+                console.error('Could not find existing cohort after duplicate creation:', lookupError);
+                return res.status(500).json({ message: 'Could not find existing cohort' });
+            }
+            return res.status(409).json({ message: 'This cohort already exists for the academic year' });
+        }
         console.error('Failed to create classroom:', error);
         return res.status(500).json({ message: 'Could not create classroom' });
     }
@@ -283,6 +318,49 @@ router.put('/classrooms/:classroomId/assignments', authorize('admin'), async (re
     } catch (error) {
         console.error('Failed to update classroom assignments:', error);
         return res.status(500).json({ message: 'Could not update classroom assignments' });
+    }
+});
+
+router.delete('/classrooms/:classroomId', authorize('admin'), async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.classroomId)) {
+        return res.status(400).json({ message: 'Provide a valid cohort classroom ID' });
+    }
+
+    try {
+        const session = await mongoose.startSession();
+        let responseStatus = 200;
+        let responseBody;
+        try {
+            await session.withTransaction(async () => {
+                const classroom = await Classroom.findById(req.params.classroomId).session(session);
+                if (!classroom) {
+                    responseStatus = 404;
+                    responseBody = { message: 'Cohort not found' };
+                    return;
+                }
+
+                await User.updateMany(
+                    { classroom: classroom._id },
+                    { $set: { school: null, academicYear: '', grade: null, classroom: null, className: '' } },
+                    { session }
+                );
+                await Course.updateMany(
+                    { classrooms: classroom._id },
+                    { $pull: { classrooms: classroom._id } },
+                    { session }
+                );
+                await Classroom.deleteOne({ _id: classroom._id }, { session });
+                responseBody = { deleted: true, id: String(classroom._id) };
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        if (responseStatus !== 200) return res.status(responseStatus).json(responseBody);
+        return res.status(200).json(responseBody);
+    } catch (error) {
+        console.error('Failed to delete cohort:', error);
+        return res.status(500).json({ message: 'Could not delete cohort' });
     }
 });
 
