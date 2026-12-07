@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import FloatingChatBot from '../../components/FloatingChatBot';
 import ProfileEditor from '../../components/ProfileEditor';
 import { academyCourses } from '../../utils/courseCatalog';
+import CourseManagementPanel from './CourseManagementPanel';
 import SchoolPlacementPanel from './SchoolPlacementPanel';
 import './AdminDashboard.css';
 
@@ -526,22 +527,26 @@ function AdminDashboard() {
 
           <section className="lower-grid" style={{ ...visibleWhen('overview', 'courses', 'assessments'), gridTemplateColumns: activeSection === 'overview' ? undefined : 'minmax(0, 1fr)' }}>
             <article className="panel courses-panel" id="courses" style={visibleWhen('overview', 'courses')}>
-              <div className="panel-heading courses-heading">
-                <div><h2>Learning paths</h2><p>Manage the programs offered on the platform</p></div>
-                <div className="course-tools">
-                  <label className="course-search"><Icon name="search" size={16} /><input aria-label="Search courses" placeholder="Search courses" value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} /></label>
-                </div>
-              </div>
-              <div className="academy-course-grid" aria-label="Platform courses">
-                {filteredCourses.map((course) => (
-                  <article className="academy-course-card" key={course.title}>
-                    <span className={`academy-course-mark mark-${course.color}`}>{course.initials}</span>
-                    <strong>{course.title}</strong>
-                    <p>{course.description}</p>
-                  </article>
-                ))}
-                {!filteredCourses.length && <p className="empty-courses">No courses match “{courseSearch}”.</p>}
-              </div>
+              {activeSection === 'courses' ? <CourseManagementPanel /> : (
+                <>
+                  <div className="panel-heading courses-heading">
+                    <div><h2>Learning paths</h2><p>Manage the programs offered on the platform</p></div>
+                    <div className="course-tools">
+                      <label className="course-search"><Icon name="search" size={16} /><input aria-label="Search courses" placeholder="Search courses" value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} /></label>
+                    </div>
+                  </div>
+                  <div className="academy-course-grid" aria-label="Platform courses">
+                    {filteredCourses.map((course) => (
+                      <article className="academy-course-card" key={course.title}>
+                        <span className={`academy-course-mark mark-${course.color}`}>{course.initials}</span>
+                        <strong>{course.title}</strong>
+                        <p>{course.description}</p>
+                      </article>
+                    ))}
+                    {!filteredCourses.length && <p className="empty-courses">No courses match “{courseSearch}”.</p>}
+                  </div>
+                </>
+              )}
             </article>
 
             <article className="panel attention-panel" style={visibleWhen('overview', 'assessments')}>

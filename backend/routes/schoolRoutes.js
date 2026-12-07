@@ -14,6 +14,13 @@ const validIdList = values => Array.isArray(values)
     && values.every(value => mongoose.isValidObjectId(value))
     && new Set(values.map(String)).size === values.length;
 
+const isValidDateOnly = value => value === null
+    || value === undefined
+    || (typeof value === 'string'
+        && /^\d{4}-\d{2}-\d{2}$/.test(value)
+        && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))
+        && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value);
+
 const detachLearnersFromOtherClasses = async (learnerIds, currentClassroomId, session) => {
     if (!learnerIds.length) return;
     const previousClassesQuery = Classroom.find({
@@ -40,6 +47,8 @@ const serializeClassroom = (classroom, includeAssignments = false) => ({
     stream: classroom.stream,
     learningAreas: classroom.learningAreas || [],
     competencyLevels: classroom.school?.competencyLevels || [],
+    startDate: classroom.startDate ? classroom.startDate.toISOString().slice(0, 10) : null,
+    endDate: classroom.endDate ? classroom.endDate.toISOString().slice(0, 10) : null,
     ...(includeAssignments ? {
         teacherIds: (classroom.teachers || []).map(String),
         learnerIds: (classroom.learners || []).map(String)
@@ -158,7 +167,16 @@ router.get('/classrooms', authorize('admin', 'instructor', 'student'), async (re
 });
 
 router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res) => {
-    const { academicYear, grade, stream, learningAreas = [], teachers = [], learners = [] } = req.body || {};
+    const {
+        academicYear,
+        grade,
+        stream,
+        learningAreas = [],
+        teachers = [],
+        learners = [],
+        startDate = null,
+        endDate = null
+    } = req.body || {};
     if (
         !mongoose.isValidObjectId(req.params.schoolId)
         || typeof academicYear !== 'string' || !academicYear.trim() || academicYear.trim().length > 30
@@ -167,8 +185,11 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         || !Array.isArray(learningAreas) || learningAreas.length > 30
         || learningAreas.some(area => typeof area !== 'string' || !area.trim() || area.trim().length > 120)
         || !validIdList(teachers) || !validIdList(learners)
+        || !isValidDateOnly(startDate)
+        || !isValidDateOnly(endDate)
+        || (startDate && endDate && endDate < startDate)
     ) {
-        return res.status(400).json({ message: 'Provide a valid school year, grade, stream, learning areas, and user assignments' });
+        return res.status(400).json({ message: 'Provide a valid school year, grade, stream, cohort dates, learning areas, and user assignments' });
     }
 
     try {
@@ -189,6 +210,8 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
             academicYear: academicYear.trim(),
             grade,
             stream: stream.trim(),
+            startDate: startDate ? new Date(`${startDate}T00:00:00.000Z`) : null,
+            endDate: endDate ? new Date(`${endDate}T00:00:00.000Z`) : null,
             learningAreas: [...new Set(learningAreas.map(area => area.trim()))],
             teachers,
             learners

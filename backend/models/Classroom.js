@@ -3,6 +3,17 @@ const mongoose = require('mongoose');
 const classroomSchema = new mongoose.Schema({
     school: { type: mongoose.Schema.Types.ObjectId, ref: 'School', required: true },
     academicYear: { type: String, required: true, trim: true, maxlength: 30 },
+    startDate: { type: Date, default: null },
+    endDate: {
+        type: Date,
+        default: null,
+        validate: {
+            validator(value) {
+                return !value || !this.startDate || value >= this.startDate;
+            },
+            message: 'Cohort end date must be on or after its start date'
+        }
+    },
     grade: {
         type: Number,
         required: true,

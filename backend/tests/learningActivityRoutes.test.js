@@ -13,6 +13,13 @@ const assignedCourseOwnerId = new mongoose.Types.ObjectId();
 const studentId = new mongoose.Types.ObjectId();
 const classroomId = new mongoose.Types.ObjectId();
 const schoolId = new mongoose.Types.ObjectId();
+const linkedClassroom = {
+    _id: classroomId,
+    school: schoolId,
+    academicYear: '2026',
+    grade: 4,
+    learningAreas: ['Learning Area']
+};
 const activityId = new mongoose.Types.ObjectId();
 const assignmentActivityId = new mongoose.Types.ObjectId();
 const practicalActivityId = new mongoose.Types.ObjectId();
@@ -59,6 +66,8 @@ const course = {
     description: 'A course owned by the instructor',
     category: 'Learning Area',
     status: 'draft',
+    classrooms: [],
+    async save() { return this; },
     units: [{
         specificLearningOutcomes: [{
             id: 'outcome-conversation-1',
@@ -295,9 +304,9 @@ const fakeModels = {
     },
     '../models/AttendanceRecord': { exists: async () => hasAttendanceRecord },
     '../models/Classroom': {
-        find: filter => ({
-            distinct: async () => String(filter.teachers) === String(assignedInstructorId) ? [classroomId] : []
-        }),
+        find: filter => filter._id?.$in
+            ? queryFor([linkedClassroom])
+            : { distinct: async () => String(filter.teachers) === String(assignedInstructorId) ? [classroomId] : [] },
         exists: async () => true
     },
     '../models/User': {},
@@ -333,6 +342,44 @@ Module._load = function(request, parent, isMain) {
 };
 const learningRoutes = require('../routes/learningRoutes');
 Module._load = originalLoad;
+
+test('admins can link existing cohort classrooms to a course', async t => {
+    const previousClassrooms = course.classrooms;
+    const previousSchool = course.school;
+    const previousAcademicYear = course.academicYear;
+    const previousGrade = course.grade;
+    t.after(() => {
+        course.classrooms = previousClassrooms;
+        course.school = previousSchool;
+        course.academicYear = previousAcademicYear;
+        course.grade = previousGrade;
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/learning', learningRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const response = await fetch(
+        `http://127.0.0.1:${server.address().port}/api/learning/courses/${encodeURIComponent(course.catalogId)}/classrooms`,
+        {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'x-test-role': 'admin' },
+            body: JSON.stringify({ classrooms: [String(classroomId)] })
+        }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(course.classrooms.map(String), [String(classroomId)]);
+    const { course: updatedCourse } = await response.json();
+    assert.equal(updatedCourse.school, String(schoolId));
+    assert.equal(updatedCourse.academicYear, '2026');
+    assert.equal(updatedCourse.grade, 4);
+});
 
 test('instructors can see courses assigned to their classrooms without managing another instructor’s course', async (t) => {
     const app = express();

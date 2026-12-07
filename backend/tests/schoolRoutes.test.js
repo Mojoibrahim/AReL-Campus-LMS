@@ -139,6 +139,32 @@ test('classroom lists return page metadata and reject invalid pagination', async
     assert.equal(invalidResponse.status, 400);
 });
 
+test('cohort creation rejects invalid or reversed date ranges', async t => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/schools', schoolRoutes);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+    }));
+
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/schools/schools/${schoolId}/classrooms`;
+    const create = dates => fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            academicYear: '2026',
+            grade: 4,
+            stream: 'B',
+            ...dates
+        })
+    });
+
+    assert.equal((await create({ startDate: '2026-02-30' })).status, 400);
+    assert.equal((await create({ startDate: '2026-08-01', endDate: '2026-07-31' })).status, 400);
+});
+
 test('classroom assignment writes share a transaction and abort together on failure', async t => {
     const app = express();
     app.use(express.json());

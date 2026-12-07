@@ -719,6 +719,55 @@ router.put('/courses/catalog', authorize('instructor', 'admin'), async (req, res
     }
 });
 
+router.put('/courses/:catalogId/classrooms', authorize('admin'), async (req, res) => {
+    const classroomIds = req.body?.classrooms;
+    if (
+        !Array.isArray(classroomIds)
+        || classroomIds.length > 100
+        || classroomIds.some(id => !mongoose.isValidObjectId(id))
+        || new Set(classroomIds.map(String)).size !== classroomIds.length
+    ) {
+        return res.status(400).json({ message: 'Provide a valid list of cohort classrooms' });
+    }
+
+    try {
+        const course = await findOwnedCourse(req.params.catalogId, req.user);
+        if (!course) return res.status(404).json({ message: 'Course not found' });
+        const classrooms = classroomIds.length
+            ? await Classroom.find({ _id: { $in: classroomIds } })
+            : [];
+        if (classrooms.length !== classroomIds.length) {
+            return res.status(404).json({ message: 'One or more cohort classrooms could not be found' });
+        }
+
+        const firstClassroom = classrooms[0];
+        if (classrooms.some(classroom => (
+            !classroom.school.equals(firstClassroom.school)
+            || classroom.academicYear !== firstClassroom.academicYear
+            || classroom.grade !== firstClassroom.grade
+            || (course.grade != null && classroom.grade !== Number(course.grade))
+            || (course.learningArea
+                && classroom.learningAreas.length
+                && !classroom.learningAreas.includes(course.learningArea))
+        ))) {
+            return res.status(400).json({
+                message: 'Cohorts assigned to a course must share its school, academic year, grade, and learning area'
+            });
+        }
+
+        course.classrooms = classrooms.map(classroom => classroom._id);
+        course.school = firstClassroom?.school || null;
+        course.academicYear = firstClassroom?.academicYear || '';
+        if (firstClassroom && course.grade == null) course.grade = firstClassroom.grade;
+        await course.save();
+        const learnerCounts = await getLearnerCounts([course]);
+        return res.status(200).json({ course: serializeCourse(course, learnerCounts) });
+    } catch (error) {
+        console.error('Failed to assign course cohorts:', error);
+        return res.status(500).json({ message: 'Could not assign cohorts to this course' });
+    }
+});
+
 router.get('/courses/public', authorize('student', 'instructor', 'admin'), async (req, res) => {
     const pagination = parsePagination(req.query);
     if (!pagination) return res.status(400).json({ message: 'Provide a valid page and limit (1–100)' });
