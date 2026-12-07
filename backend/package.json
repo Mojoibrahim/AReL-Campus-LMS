@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "db:ensure-collections": "node scripts/ensureCollections.js"
+    "db:ensure-collections": "node scripts/ensureCollections.js",
+    "db:migrate-cohorts": "node scripts/migrateToAReLCohorts.js"
   },
   "keywords": [],
   "author": "",

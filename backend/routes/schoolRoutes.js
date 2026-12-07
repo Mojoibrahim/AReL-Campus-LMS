@@ -44,7 +44,6 @@ const serializeClassroom = (classroom, includeAssignments = false) => ({
     schoolName: classroom.school.name || '',
     academicYear: classroom.academicYear,
     grade: classroom.grade,
-    stream: classroom.stream,
     learningAreas: classroom.learningAreas || [],
     competencyLevels: classroom.school?.competencyLevels || [],
     startDate: classroom.startDate ? classroom.startDate.toISOString().slice(0, 10) : null,
@@ -151,7 +150,7 @@ router.get('/classrooms', authorize('admin', 'instructor', 'student'), async (re
         const [classrooms, total] = await Promise.all([
             Classroom.find(filter)
                 .populate('school', 'name competencyLevels')
-                .sort({ grade: 1, stream: 1 })
+                .sort({ grade: 1 })
                 .skip(pagination.skip)
                 .limit(pagination.limit),
             Classroom.countDocuments(filter)
@@ -170,7 +169,6 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
     const {
         academicYear,
         grade,
-        stream,
         learningAreas = [],
         teachers = [],
         learners = [],
@@ -181,7 +179,6 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         !mongoose.isValidObjectId(req.params.schoolId)
         || typeof academicYear !== 'string' || !academicYear.trim() || academicYear.trim().length > 30
         || !Number.isInteger(grade) || grade < 1 || grade > 9
-        || typeof stream !== 'string' || !stream.trim() || stream.trim().length > 60
         || !Array.isArray(learningAreas) || learningAreas.length > 30
         || learningAreas.some(area => typeof area !== 'string' || !area.trim() || area.trim().length > 120)
         || !validIdList(teachers) || !validIdList(learners)
@@ -189,11 +186,12 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         || !isValidDateOnly(endDate)
         || (startDate && endDate && endDate < startDate)
     ) {
-        return res.status(400).json({ message: 'Provide a valid school year, grade, stream, cohort dates, learning areas, and user assignments' });
+        return res.status(400).json({ message: 'Provide a valid academic year, cohort, cohort dates, learning areas, and user assignments' });
     }
 
     try {
-        const school = await School.findById(req.params.schoolId);
+        const school = await School.findOne({ name: 'AReL Campus' })
+            || await School.findById(req.params.schoolId);
         if (!school) return res.status(404).json({ message: 'School not found' });
         if (school.academicYears.length && !school.academicYears.includes(academicYear.trim())) {
             return res.status(400).json({ message: 'Academic year is not configured for this school' });
@@ -209,7 +207,6 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
             school: school._id,
             academicYear: academicYear.trim(),
             grade,
-            stream: stream.trim(),
             startDate: startDate ? new Date(`${startDate}T00:00:00.000Z`) : null,
             endDate: endDate ? new Date(`${endDate}T00:00:00.000Z`) : null,
             learningAreas: [...new Set(learningAreas.map(area => area.trim()))],
@@ -219,12 +216,12 @@ router.post('/schools/:schoolId/classrooms', authorize('admin'), async (req, res
         await detachLearnersFromOtherClasses(learners, classroom._id);
         await User.updateMany(
             { _id: { $in: learners } },
-            { $set: { school: school._id, academicYear: classroom.academicYear, grade, classroom: classroom._id, className: `Grade ${grade} ${classroom.stream}` } }
+            { $set: { school: school._id, academicYear: classroom.academicYear, grade, classroom: classroom._id, className: `Cohort ${grade}` } }
         );
         await classroom.populate('school', 'name competencyLevels');
         return res.status(201).json({ classroom: serializeClassroom(classroom, true) });
     } catch (error) {
-        if (error.code === 11000) return res.status(409).json({ message: 'This grade and stream already exists for the academic year' });
+        if (error.code === 11000) return res.status(409).json({ message: 'This cohort already exists for the academic year' });
         console.error('Failed to create classroom:', error);
         return res.status(500).json({ message: 'Could not create classroom' });
     }
@@ -268,7 +265,7 @@ router.put('/classrooms/:classroomId/assignments', authorize('admin'), async (re
                 );
                 await User.updateMany(
                     { _id: { $in: learners } },
-                    { $set: { school: currentClassroom.school, academicYear: currentClassroom.academicYear, grade: currentClassroom.grade, classroom: currentClassroom._id, className: `Grade ${currentClassroom.grade} ${currentClassroom.stream}` } },
+                    { $set: { school: currentClassroom.school, academicYear: currentClassroom.academicYear, grade: currentClassroom.grade, classroom: currentClassroom._id, className: `Cohort ${currentClassroom.grade}` } },
                     { session }
                 );
                 currentClassroom.teachers = teachers;

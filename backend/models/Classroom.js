@@ -21,7 +21,6 @@ const classroomSchema = new mongoose.Schema({
         max: 9,
         validate: Number.isInteger
     },
-    stream: { type: String, required: true, trim: true, maxlength: 60 },
     learningAreas: {
         type: [{ type: String, trim: true, maxlength: 120 }],
         default: [],
@@ -37,7 +36,7 @@ const classroomSchema = new mongoose.Schema({
     }
 }, { timestamps: true });
 
-classroomSchema.index({ school: 1, academicYear: 1, grade: 1, stream: 1 }, { unique: true });
+classroomSchema.index({ school: 1, academicYear: 1, grade: 1 }, { unique: true });
 classroomSchema.index({ teachers: 1, school: 1, academicYear: 1 });
 classroomSchema.index({ learners: 1, academicYear: 1 });
 

@@ -41,12 +41,11 @@ function getAttendanceRange(period, date = new Date()) {
 
 function downloadRoster(classroom, learners) {
   const rows = [
-    ['Name', 'Email', 'Cohort', 'Stream', 'Academic year'],
+    ['Name', 'Email', 'Cohort', 'Academic year'],
     ...learners.map((learner) => [
       learner.name || '',
       learner.email || '',
       `Cohort ${classroom.grade}`,
-      classroom.stream,
       classroom.academicYear,
     ]),
   ];
@@ -54,7 +53,7 @@ function downloadRoster(classroom, learners) {
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `cohort-${classroom.grade}-${classroom.stream}-roster.csv`;
+  link.download = `cohort-${classroom.grade}-roster.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -66,9 +65,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
   const [courses, setCourses] = useState([]);
   const [coursesLoaded, setCoursesLoaded] = useState(false);
   const [academicYear, setAcademicYear] = useState('');
-  const [streamDraft, setStreamDraft] = useState('');
   const [selectedGrade, setSelectedGrade] = useState(null);
-  const [openStreamGrade, setOpenStreamGrade] = useState(null);
   const [activeTab, setActiveTab] = useState(workspaceTabs[0]);
   const [courseData, setCourseData] = useState([]);
   const [courseDataLoading, setCourseDataLoading] = useState(false);
@@ -133,31 +130,6 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
       setAcademicYear(defaultYear);
     }
   }, [academicYear, school, schoolYears]);
-
-  const createStream = async (event, grade) => {
-    event.preventDefault();
-    if (!school) return;
-    setIsSaving(true);
-    setMessage('');
-    setErrorMessageText('');
-    try {
-      const { data } = await learningApi.post(`/api/schools/schools/${encodeURIComponent(school.id)}/classrooms`, {
-        academicYear,
-        grade,
-        stream: streamDraft,
-      });
-      await refresh();
-      setSelectedClassroomId(data.classroom.id);
-      setStreamDraft('');
-      setOpenStreamGrade(null);
-      setMessage(`Stream added to Cohort ${grade}. Assign its teachers and learners below.`);
-    } catch (error) {
-      console.error('Could not add classroom stream.', error);
-      setErrorMessageText(errorMessage(error, 'Stream could not be added.'));
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   const saveAssignments = async (event) => {
     event.preventDefault();
@@ -397,8 +369,8 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
     <section className="school-placement-panel" aria-labelledby="school-placement-heading">
       <div className="panel-heading management-heading">
         <div>
-          <h3 id="school-placement-heading">Cohort &amp; stream management</h3>
-          <p>Select a cohort to view and manage its streams. {classrooms.length} stream{classrooms.length === 1 ? '' : 's'} available.</p>
+          <h3 id="school-placement-heading">Cohort management</h3>
+          <p>Select a cohort to view and manage its placements. {classrooms.length} cohort{classrooms.length === 1 ? '' : 's'} available.</p>
         </div>
       </div>
       {errorMessageText && <p className="form-feedback is-error" role="alert">{errorMessageText}</p>}
@@ -407,7 +379,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
         <div className="grade-cards" aria-label="Cohorts">
           {Array.from({ length: 9 }, (_, index) => {
             const grade = index + 1;
-            const streamCount = classrooms.filter((classroom) => classroom.grade === grade).length;
+            const cohortCount = classrooms.filter((classroom) => classroom.grade === grade).length;
             return (
               <button
                 className="grade-card grade-navigation-card"
@@ -417,13 +389,13 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 onClick={() => {
                   setSelectedGrade(grade);
                   setSelectedClassroomId('');
-                  setOpenStreamGrade(null);
+                  setSelectedClassroomId(classrooms.find((classroom) => classroom.grade === grade)?.id || '');
                 }}
               >
                 <div className="grade-card-heading">
                   <strong id={`grade-heading-${grade}`}>Cohort {grade}</strong>
                 </div>
-                <p>{streamCount} stream{streamCount === 1 ? '' : 's'}</p>
+                <p>{cohortCount ? 'Configured' : 'Not configured'}</p>
               </button>
             );
           })}
@@ -438,89 +410,12 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 onClick={() => {
                   setSelectedGrade(null);
                   setSelectedClassroomId('');
-                  setOpenStreamGrade(null);
                 }}
               >
                 Back to cohorts
               </button>
               <h4 id="selected-grade-heading">Cohort {selectedGrade}</h4>
-              <button
-                className="add-stream-button"
-                type="button"
-                onClick={() => {
-                  setOpenStreamGrade((current) => current === selectedGrade ? null : selectedGrade);
-                  setStreamDraft('');
-                  setMessage('');
-                  setErrorMessageText('');
-                }}
-                disabled={!school || isSaving}
-              >
-                Add Stream
-              </button>
             </div>
-            {selectedGradeClassrooms.length ? (
-              <ul className="grade-stream-list">
-                {selectedGradeClassrooms.map((classroom) => (
-                  <li key={classroom.id}>
-                    <button
-                      className="grade-stream-select"
-                      type="button"
-                      aria-pressed={selectedClassroomId === classroom.id}
-                      onClick={() => {
-                        setSelectedClassroomId(classroom.id);
-                        setActiveTab(workspaceTabs[0]);
-                        setSelectedLearnerIds([]);
-                        setSelectedLearnerProfile(null);
-                        setRosterAtRiskOnly(false);
-                      }}
-                    >
-                      <strong>{classroom.stream}</strong>
-                      <span>{classroom.academicYear}</span>
-                      <small>{classroom.learnerCount} learners</small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="empty-grade-streams">No streams added yet.</p>}
-            {openStreamGrade === selectedGrade && (
-              <form className="grade-stream-form" onSubmit={(event) => createStream(event, selectedGrade)}>
-                <label>
-                  Academic year
-                  {schoolYears?.length ? (
-                    <select
-                      value={academicYear}
-                      onChange={(event) => setAcademicYear(event.target.value)}
-                      required
-                    >
-                      <option value="">Select a year</option>
-                      {schoolYears.map((year) => <option key={year}>{year}</option>)}
-                    </select>
-                  ) : (
-                    <input
-                      value={academicYear}
-                      maxLength={30}
-                      onChange={(event) => setAcademicYear(event.target.value)}
-                      placeholder="e.g. 2026"
-                      required
-                    />
-                  )}
-                </label>
-                <label>
-                  Stream name
-                  <input
-                    value={streamDraft}
-                    maxLength={60}
-                    onChange={(event) => setStreamDraft(event.target.value)}
-                    placeholder="e.g. Blue"
-                    required
-                  />
-                </label>
-                <div className="grade-stream-actions">
-                  <button type="submit" disabled={isSaving || !school}>Create stream</button>
-                  <button type="button" onClick={() => setOpenStreamGrade(null)} disabled={isSaving}>Cancel</button>
-                </div>
-              </form>
-            )}
           </section>
           {selectedClassroom && (
             <div className="section-workspace">
@@ -528,7 +423,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 <div className="section-title-block">
                   <span className="section-eyebrow">{selectedClassroom.schoolName} · {selectedClassroom.academicYear}</span>
                   <div className="section-title-line">
-                    <h3>Cohort {selectedClassroom.grade} {selectedClassroom.stream}</h3>
+                    <h3>Cohort {selectedClassroom.grade}</h3>
                     <span className={`section-status-badge${selectedClassroomSchool?.activeAcademicYear === selectedClassroom.academicYear ? ' is-active' : ''}`}>
                       {selectedClassroomSchool?.activeAcademicYear === selectedClassroom.academicYear ? 'Active year' : 'Configured'}
                     </span>
@@ -536,7 +431,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                   <p>
                     {assignedCourses.length
                       ? assignedCourses.map((course) => course.title).join(' · ')
-                      : 'No courses are assigned to this stream yet.'}
+                      : 'No courses are assigned to this cohort yet.'}
                   </p>
                 </div>
                 <div className="section-quick-actions">
@@ -595,7 +490,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 </article>
               </section>
 
-              <nav className="section-tab-list" role="tablist" aria-label="Stream management">
+              <nav className="section-tab-list" role="tablist" aria-label="Cohort management">
                 {workspaceTabs.map((tab, index) => (
                   <button
                     id={`section-tab-${index}`}
@@ -645,14 +540,14 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                               : null;
                             return (
                               <li key={course.catalogId}>
-                                <span><strong>{course.title}</strong><small>{students.length} enrolled in this stream</small></span>
+                                <span><strong>{course.title}</strong><small>{students.length} enrolled in this cohort</small></span>
                                 <div className="progress-track"><i style={{ width: `${courseProgress ?? 0}%` }} /></div>
                                 <b>{courseProgress === null ? '—' : `${courseProgress}%`}</b>
                               </li>
                             );
                           })}
                         </ul>
-                      ) : <p>No course progress is available for this stream.</p>}
+                      ) : <p>No course progress is available for this cohort.</p>}
                       <p className="section-data-note">Weekly login trends are unavailable because login activity is not recorded.</p>
                     </article>
                     <article className="section-content-card">
@@ -790,7 +685,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                           </details>
                         )) : <p>No modules have been configured for this course.</p>}
                       </section>
-                    )) : <p>No courses are assigned to this stream.</p>}
+                    )) : <p>No courses are assigned to this cohort.</p>}
                     <p className="section-data-note">Scheduled release dates and administrator lock/unlock overrides are not configured.</p>
                   </article>
                 )}
@@ -832,7 +727,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                 )}
                 {activeTab === 'Financials & Transactions' && (
                   <article className="section-content-card">
-                    <div className="section-content-heading"><h4>Financials &amp; transactions</h4><span>Not yet associated with this stream</span></div>
+                    <div className="section-content-heading"><h4>Financials &amp; transactions</h4><span>Not yet associated with this cohort</span></div>
                     <p>Transaction records currently do not reference a student or classroom. No section revenue or clearance totals are shown until payments can be safely matched to roster records.</p>
                   </article>
                 )}
@@ -842,7 +737,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
                       <div className="section-content-heading"><h4>Section settings</h4><span>Current placement details</span></div>
                       <dl className="section-settings-list">
                         <div><dt>School</dt><dd>{selectedClassroom.schoolName || 'Not recorded'}</dd></div>
-                        <div><dt>Cohort and stream</dt><dd>Cohort {selectedClassroom.grade} {selectedClassroom.stream}</dd></div>
+                        <div><dt>Cohort</dt><dd>Cohort {selectedClassroom.grade}</dd></div>
                         <div><dt>Academic year</dt><dd>{selectedClassroom.academicYear}</dd></div>
                         <div><dt>Learning areas</dt><dd>{selectedClassroom.learningAreas?.join(', ') || 'Not configured'}</dd></div>
                         <div><dt>Capacity / enrollment rules</dt><dd>Not configured</dd></div>
@@ -900,7 +795,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
             onClick={(event) => event.stopPropagation()}
           >
             <button className="drawer-close-button" type="button" onClick={() => setSelectedLearnerProfile(null)} aria-label="Close student profile">×</button>
-            <span className="section-eyebrow">Student profile · Cohort {selectedClassroom?.grade} {selectedClassroom?.stream}</span>
+            <span className="section-eyebrow">Student profile · Cohort {selectedClassroom?.grade}</span>
             <h3 id="student-drawer-heading">{selectedLearnerProfile.name || 'Name not provided'}</h3>
             <a href={`mailto:${selectedLearnerProfile.email}`}>{selectedLearnerProfile.email}</a>
             <dl className="section-settings-list">
@@ -926,7 +821,7 @@ export default function SchoolPlacementPanel({ onClassroomCountChange }) {
               const courseRecord = courseData.find((record) => record.course.catalogId === course.catalogId);
               const studentProgress = courseRecord?.students.find((student) => student.id === selectedLearnerProfile._id)?.progress;
               return <p key={course.catalogId}>{course.title}: {studentProgress == null ? 'Not enrolled' : `${studentProgress}% complete`}</p>;
-            }) : <p>No courses are assigned to this stream.</p>}
+            }) : <p>No courses are assigned to this cohort.</p>}
             <h4>Recorded average score</h4>
             <p>{averageForStudent(selectedLearnerProfile._id) === null ? 'No graded work' : `${averageForStudent(selectedLearnerProfile._id)}%`}</p>
           </aside>

@@ -40,7 +40,6 @@ const classroom = {
     school: schoolId,
     academicYear: '2026',
     grade: 4,
-    stream: 'A',
     teachers: [],
     learners: [],
     async save({ session }) {
@@ -156,7 +155,6 @@ test('cohort creation rejects invalid or reversed date ranges', async t => {
         body: JSON.stringify({
             academicYear: '2026',
             grade: 4,
-            stream: 'B',
             ...dates
         })
     });

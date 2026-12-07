@@ -2,6 +2,8 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const models = [
     require('../models/User'),
+    require('../models/School'),
+    require('../models/Classroom'),
     require('../models/Course'),
     require('../models/Module'),
     require('../models/Enrollment'),

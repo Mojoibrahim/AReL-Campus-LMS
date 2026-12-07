@@ -12,10 +12,8 @@ function CourseManagementPanel() {
   const [selectedClassroomId, setSelectedClassroomId] = useState('');
   const [courseDraft, setCourseDraft] = useState({ title: '', category: '', description: '' });
   const [cohortDraft, setCohortDraft] = useState({
-    schoolId: '',
     academicYear: '',
     grade: '',
-    stream: '',
     startDate: '',
     endDate: '',
     instructorId: '',
@@ -179,14 +177,13 @@ function CourseManagementPanel() {
     setError('');
     setNotice('');
     try {
-      const school = schools.find((item) => item.id === cohortDraft.schoolId);
-      if (!school) throw new Error('Select a school before creating a cohort.');
+      const school = schools.find((item) => item.name === 'AReL Campus') || schools[0];
+      if (!school) throw new Error('AReL Campus is not configured.');
       const { data } = await learningApi.post(
         `/api/schools/schools/${encodeURIComponent(school.id)}/classrooms`,
         {
           academicYear: cohortDraft.academicYear,
           grade: Number(cohortDraft.grade),
-          stream: cohortDraft.stream.trim(),
           learningAreas: selectedCourse.learningArea ? [selectedCourse.learningArea] : [],
           teachers: cohortDraft.instructorId ? [cohortDraft.instructorId] : [],
           learners: [],
@@ -200,7 +197,7 @@ function CourseManagementPanel() {
       await loadData();
       setSelectedClassroomId(data.classroom.id);
       setShowCohortForm(false);
-      setCohortDraft((current) => ({ ...current, stream: '', startDate: '', endDate: '' }));
+      setCohortDraft((current) => ({ ...current, startDate: '', endDate: '' }));
       setNotice('Cohort added to this course.');
     } catch (saveError) {
       console.error('Could not add cohort.', saveError);
@@ -298,10 +295,8 @@ function CourseManagementPanel() {
                 onClick={() => {
                   if (!showCohortForm) {
                     setCohortDraft({
-                      schoolId: selectedCourse.school || '',
                       academicYear: selectedCourse.academicYear || '',
                       grade: selectedCourse.grade ?? '',
-                      stream: '',
                       startDate: '',
                       endDate: '',
                       instructorId: '',
@@ -319,24 +314,17 @@ function CourseManagementPanel() {
             <>
               {showCohortForm && (
                 <form className="course-management-form course-cohort-form" onSubmit={createCohort}>
-                  <label>School
-                    <select required value={cohortDraft.schoolId} onChange={(event) => setCohortDraft({ ...cohortDraft, schoolId: event.target.value, academicYear: '' })}>
-                      <option value="">Select a school</option>
-                      {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
-                    </select>
-                  </label>
                   <label>Academic year
-                    {(schools.find((school) => school.id === cohortDraft.schoolId)?.academicYears || []).length ? (
+                    {(schools.find((school) => school.name === 'AReL Campus')?.academicYears || schools[0]?.academicYears || []).length ? (
                       <select required value={cohortDraft.academicYear} onChange={(event) => setCohortDraft({ ...cohortDraft, academicYear: event.target.value })}>
                         <option value="">Select a year</option>
-                        {(schools.find((school) => school.id === cohortDraft.schoolId)?.academicYears || []).map((year) => <option key={year}>{year}</option>)}
+                        {(schools.find((school) => school.name === 'AReL Campus')?.academicYears || schools[0]?.academicYears || []).map((year) => <option key={year}>{year}</option>)}
                       </select>
                     ) : (
                       <input maxLength={30} required placeholder="e.g. 2026" value={cohortDraft.academicYear} onChange={(event) => setCohortDraft({ ...cohortDraft, academicYear: event.target.value })} />
                     )}
                   </label>
-                  <label>Grade / cohort<input type="number" min={selectedCourse.grade || 1} max={selectedCourse.grade || 9} required value={cohortDraft.grade} onChange={(event) => setCohortDraft({ ...cohortDraft, grade: event.target.value })} /></label>
-                  <label>Stream name<input maxLength={60} required placeholder="e.g. North" value={cohortDraft.stream} onChange={(event) => setCohortDraft({ ...cohortDraft, stream: event.target.value })} /></label>
+                  <label>Cohort<input type="number" min={1} max={9} required value={cohortDraft.grade} onChange={(event) => setCohortDraft({ ...cohortDraft, grade: event.target.value })} /></label>
                   <label>Start date<input type="date" value={cohortDraft.startDate} onChange={(event) => setCohortDraft({ ...cohortDraft, startDate: event.target.value })} /></label>
                   <label>End date<input type="date" min={cohortDraft.startDate || undefined} value={cohortDraft.endDate} onChange={(event) => setCohortDraft({ ...cohortDraft, endDate: event.target.value })} /></label>
                   <label className="course-form-wide">Assigned instructor
@@ -352,7 +340,7 @@ function CourseManagementPanel() {
                 <div className="course-cohort-list">
                   {courseCohorts.map((classroom) => (
                     <button className="course-cohort-card" type="button" key={classroom.id} onClick={() => setSelectedClassroomId(classroom.id)}>
-                      <strong>Cohort {classroom.grade} · {classroom.stream}</strong>
+                      <strong>Cohort {classroom.grade}</strong>
                       <span>{classroom.schoolName} · {classroom.academicYear}</span>
                       <small>{classroom.learnerCount} students</small>
                     </button>
@@ -368,7 +356,7 @@ function CourseManagementPanel() {
                   <button type="button" className="course-management-back" onClick={() => { setSelectedClassroomId(''); setError(''); }}>
                     ‹ Back to cohorts
                   </button>
-                  <h3>Cohort {selectedClassroom.grade} · {selectedClassroom.stream}</h3>
+                  <h3>Cohort {selectedClassroom.grade}</h3>
                   <p>{selectedClassroom.schoolName} · {selectedClassroom.academicYear}</p>
                 </div>
                 <label className="course-instructor-control">
