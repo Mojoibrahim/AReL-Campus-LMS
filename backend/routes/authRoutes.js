@@ -174,7 +174,20 @@ router.post('/logout', (req, res) => {
 // Admin-Only Routes
 router.get('/admin/users', protect, authorize('admin'), async(req, res) => {
     try {
-        const users = await User.find().select('name email phoneNumber role grade className school academicYear classroom enrollmentDate');
+        const studentsWithoutIds = await User.find({
+            role: 'student',
+            studentId: { $in: [null, ''] }
+        }).select('_id').lean();
+        if (studentsWithoutIds.length) {
+            await User.collection.bulkWrite(studentsWithoutIds.map(({ _id }) => ({
+                updateOne: {
+                    filter: { _id, studentId: { $in: [null, ''] } },
+                    update: { $set: { studentId: User.createStudentId(_id) } }
+                }
+            })));
+        }
+
+        const users = await User.find().select('name email phoneNumber role studentId grade className school academicYear classroom enrollmentDate');
         res.status(200).json(users);
     } catch (err) {
         res.status(500).json({ message: 'Failed to fetch users' });

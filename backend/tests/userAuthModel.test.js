@@ -46,6 +46,28 @@ test('student profile fields are stored on the user record', async () => {
     assert.equal(user.dateOfBirth.toISOString().slice(0, 10), '2004-07-27');
 });
 
+test('student accounts receive unique numeric AReL IDs', async () => {
+    const first = new User({
+        _id: new User.base.Types.ObjectId('000000000000000000000001'),
+        email: 'first-learner@example.com',
+        name: 'First Learner',
+        password: 'password123'
+    });
+    const second = new User({
+        _id: new User.base.Types.ObjectId('000000000000000000000002'),
+        email: 'second-learner@example.com',
+        name: 'Second Learner',
+        password: 'password123'
+    });
+
+    await first.validate();
+    await second.validate();
+
+    assert.match(first.studentId, /^AReL-\d+$/);
+    assert.match(second.studentId, /^AReL-\d+$/);
+    assert.notEqual(first.studentId, second.studentId);
+});
+
 test('camp address numbers reject non-numeric values', async () => {
     const user = new User({
         email: 'invalid-address@example.com',

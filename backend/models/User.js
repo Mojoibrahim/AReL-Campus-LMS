@@ -4,6 +4,10 @@ const mongoose = require('mongoose');
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const urlPattern = /^https?:\/\/\S+$/i;
 
+function createStudentId(id) {
+    return `AReL-${BigInt(`0x${id.toString()}`).toString()}`;
+}
+
 const userSchema = new mongoose.Schema({
     email: {
         type: String,
@@ -82,6 +86,13 @@ const userSchema = new mongoose.Schema({
         },
         default: 'student'
     },
+    studentId: {
+        type: String,
+        unique: true,
+        sparse: true,
+        immutable: true,
+        match: /^AReL-\d+$/
+    },
     enrolledCourses: {
         type: [String],
         default: []
@@ -135,6 +146,15 @@ const userSchema = new mongoose.Schema({
     }
 }, { timestamps: true });
 
+userSchema.pre('validate', function() {
+    if (this.role === 'student' && !this.studentId) {
+        this.studentId = createStudentId(this._id);
+    }
+});
+
 userSchema.index({ role: 1 });
 
-module.exports = mongoose.model('User', userSchema, 'Users');
+const User = mongoose.model('User', userSchema, 'Users');
+User.createStudentId = createStudentId;
+
+module.exports = User;

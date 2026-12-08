@@ -164,6 +164,10 @@ function AdminDashboard() {
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryError, setDirectoryError] = useState('');
   const [studentSort, setStudentSort] = useState('name');
+  const [showAddStudent, setShowAddStudent] = useState(false);
+  const [newStudent, setNewStudent] = useState({ name: '', email: '', password: '' });
+  const [addStudentMessage, setAddStudentMessage] = useState('');
+  const [addingStudent, setAddingStudent] = useState(false);
   const [importMessage, setImportMessage] = useState('');
   const [fees, setFees] = useState(initialFees);
   const [approvals, setApprovals] = useState(initialApprovals);
@@ -380,6 +384,36 @@ function AdminDashboard() {
     )));
   };
 
+  const addStudent = async (event) => {
+    event.preventDefault();
+    setAddingStudent(true);
+    setAddStudentMessage('');
+    let registrationMessage;
+    try {
+      const { data } = await axios.post(`${BACKEND_URL}/api/auth/register`, newStudent);
+      registrationMessage = data.message || `Registration started for ${data.email}.`;
+      setAddStudentMessage(registrationMessage);
+      setNewStudent({ name: '', email: '', password: '' });
+      setShowAddStudent(false);
+    } catch (error) {
+      setAddStudentMessage(error.response?.data?.message || error.message || 'Could not add this student.');
+      setAddingStudent(false);
+      return;
+    }
+
+    try {
+      const { data: users } = await axios.get(`${BACKEND_URL}/api/auth/admin/users`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('jwt_token')}` },
+      });
+      if (!Array.isArray(users)) throw new Error('The user directory response was not a list.');
+      setDirectoryUsers(users);
+    } catch (error) {
+      setAddStudentMessage(`${registrationMessage} The directory could not be refreshed: ${error.response?.data?.message || error.message || 'unknown error'}`);
+    } finally {
+      setAddingStudent(false);
+    }
+  };
+
   return (
     <div className="admin-dashboard" id="dashboard" onClick={handleSectionNavigation}>
       <aside className="admin-sidebar">
@@ -565,23 +599,38 @@ function AdminDashboard() {
             <article className="panel management-panel directory-panel" id="learners" style={visibleWhen('overview', 'students')}>
               <div className="panel-heading management-heading">
                 <div><h2>Registered students</h2><p>{students.length} student{students.length === 1 ? '' : 's'} in the directory</p></div>
-                <label className="directory-sort-label" htmlFor="student-sort">Sort by
-                  <select id="student-sort" className="directory-sort" value={studentSort} onChange={(event) => setStudentSort(event.target.value)}>
-                    <option value="name">Name</option>
-                    <option value="course">Course</option>
-                    <option value="class">Class</option>
-                    <option value="year">Enrollment year</option>
-                  </select>
-                </label>
+                <div className="student-directory-actions">
+                  <label className="directory-sort-label" htmlFor="student-sort">Sort by
+                    <select id="student-sort" className="directory-sort" value={studentSort} onChange={(event) => setStudentSort(event.target.value)}>
+                      <option value="name">Name</option>
+                      <option value="course">Course</option>
+                      <option value="class">Cohort</option>
+                      <option value="year">Enrollment year</option>
+                    </select>
+                  </label>
+                  <button className="export-button compact-button" type="button" onClick={() => { setShowAddStudent((visible) => !visible); setAddStudentMessage(''); }}>
+                    Add Student
+                  </button>
+                </div>
               </div>
+              {showAddStudent && (
+                <form className="add-student-form" onSubmit={addStudent}>
+                  <label>Name<input required maxLength="100" value={newStudent.name} onChange={(event) => setNewStudent((current) => ({ ...current, name: event.target.value }))} /></label>
+                  <label>Email<input required type="email" maxLength="254" value={newStudent.email} onChange={(event) => setNewStudent((current) => ({ ...current, email: event.target.value }))} /></label>
+                  <label>Password<input required type="password" minLength="8" value={newStudent.password} onChange={(event) => setNewStudent((current) => ({ ...current, password: event.target.value }))} /></label>
+                  <button className="export-button compact-button" type="submit" disabled={addingStudent}>{addingStudent ? 'Adding…' : 'Create student'}</button>
+                </form>
+              )}
+              {addStudentMessage && <p className="form-feedback" role="status">{addStudentMessage}</p>}
               {directoryError && <p className="form-feedback directory-error" role="alert">{directoryError}</p>}
               <div className="directory-table-wrap">
                 <table className="management-table directory-table">
-                  <thead><tr><th>STUDENT</th><th>COURSE(S)</th><th>CLASS</th><th>YEAR ENROLLED</th></tr></thead>
+                  <thead><tr><th>STUDENT ID</th><th>STUDENT</th><th>COURSE(S)</th><th>COHORT</th><th>YEAR ENROLLED</th></tr></thead>
                   <tbody>
-                    {directoryLoading && <tr><td className="directory-message" colSpan="4">Loading registered students…</td></tr>}
+                    {directoryLoading && <tr><td className="directory-message" colSpan="5">Loading registered students…</td></tr>}
                     {!directoryLoading && !directoryError && students.map((student) => (
                       <tr key={student._id || student.id || student.email}>
+                        <td>{student.studentId || 'Not assigned'}</td>
                         <td>
                           <Link className="directory-profile-link" to={`/admin/users/${encodeURIComponent(student._id || student.id || student.email)}`}>
                             <strong>{student.name || 'Name not provided'}</strong>
@@ -593,7 +642,7 @@ function AdminDashboard() {
                         <td>{getEnrollmentYear(student) || 'Not recorded'}</td>
                       </tr>
                     ))}
-                    {!directoryLoading && !directoryError && students.length === 0 && <tr><td className="directory-message" colSpan="4">No registered students found.</td></tr>}
+                    {!directoryLoading && !directoryError && students.length === 0 && <tr><td className="directory-message" colSpan="5">No registered students found.</td></tr>}
                   </tbody>
                 </table>
               </div>
