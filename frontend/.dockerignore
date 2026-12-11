@@ -1,6 +1,13 @@
 node_modules
 dist
 npm-debug.log
+*.log
 .git
 .env
 .env.*
+.gitignore
+build
+Dockerfile
+.dockerignore
+docker-compose*.yaml
+docker-compose*.yml

@@ -1,8 +1,23 @@
 FROM node:20-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
+
 COPY package*.json ./
-RUN npm ci --omit=dev
+
+RUN npm install --omit=dev
+
 COPY . .
+
+ENV HF_HOME=/root/.cache/huggingface
+RUN mkdir -p /root/.cache/huggingface
+
 ENV NODE_ENV=production
-EXPOSE 5000
-CMD ["npm", "start"]
+ENV PORT=8080
+
+EXPOSE 8080
+
+CMD ["node", "server.js"]
